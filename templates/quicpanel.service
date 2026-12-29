@@ -1,0 +1,17 @@
+[Unit]
+Description=QuicPanel (HTTP/3 优先的轻量服务器面板)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__PANEL_DIR__
+Environment=QP_BASE=/www
+Environment=PATH=/www/server/nginx/sbin:/www/server/php/8.6/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=__PANEL_DIR__/venv/bin/python __PANEL_DIR__/run.py
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

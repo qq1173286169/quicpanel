@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# QuicPanel 命令行管理工具（SSH 里敲 cx 进入菜单，CX 同样可用）
+#
+#   cx                     交互菜单
+#   cx info                面板地址 / 账号 / 口令
+#   cx restart|start|stop  服务控制
+#   cx log [行数]          看日志
+#   cx port 8899           改端口
+#   cx entry qp_8f3a       改安全入口（登录地址），cx entry off 关闭
+#   cx account 用户名       改登录用户名
+#   cx password            重置为随机口令
+#   cx https on|off        开关面板 HTTPS（加密访问）
+#   cx uninstall           卸载面板（保留站点与数据库）
+set -uo pipefail
+
+PANEL_DIR="${QP_PANEL_DIR:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)}"
+cd "$PANEL_DIR" 2>/dev/null || { echo "找不到面板目录 $PANEL_DIR"; exit 1; }
+
+PY="$PANEL_DIR/venv/bin/python"
+[ -x "$PY" ] || PY="$(command -v python3)"
+CFG="$PANEL_DIR/config.json"
+SERVICE=quicpanel
+PASS_FILE="$PANEL_DIR/initial_password.txt"
+
+c_ok()   { printf '\033[32m%s\033[0m\n' "$*"; }
+c_warn() { printf '\033[33m%s\033[0m\n' "$*"; }
+c_err()  { printf '\033[31m%s\033[0m\n' "$*"; }
+line()   { printf '%s\n' "------------------------------------------------------------"; }
+
+py() { "$PY" - "$@" <<'PY'
+import json, sys, secrets, string
+sys.path.insert(0, ".")
+from app import panelcfg
+
+cmd = sys.argv[1]
+args = sys.argv[2:]
+
+def gen(n=16):
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(n))
+
+if cmd == "get":
+    cfg = panelcfg.load()
+    print(cfg.get(args[0], ""))
+elif cmd == "port":
+    panelcfg.update(port=int(args[0]))
+    print(panelcfg.load()["port"])
+elif cmd == "entry":
+    panelcfg.update(entry=("" if args[0].lower() in ("off", "none", "0") else args[0]))
+    print(panelcfg.load()["entry"])
+elif cmd == "https":
+    want = args[0].lower() in ("on", "1", "yes", "y")
+    cfg = panelcfg.load()
+    if want and not (cfg.get("cert") and cfg.get("key")):
+        from app import cert_mgr
+        res = cert_mgr.self_signed("panel", ["localhost", "127.0.0.1"])
+        if not res.get("ok"):
+            print("ERR证书生成失败：" + (res.get("output") or "")[:200]); sys.exit(2)
+        cfg["cert"], cfg["key"] = res["cert"], res["key"]
+    cfg["https"] = want
+    panelcfg.save(cfg)
+    print("on" if want else "off")
+elif cmd == "random-pass":
+    pwd = gen(16)
+    import asyncio
+    from app import security, store
+    async def _m():
+        await store.init()
+        await store.execute("UPDATE users SET pass_hash=? WHERE username=(SELECT username FROM users ORDER BY id LIMIT 1)",
+                            (security.hash_password(pwd),))
+        await store.execute("DELETE FROM sessions")
+    asyncio.run(_m())
+    print(pwd)
+elif cmd == "set-user":
+    import asyncio
+    from app import store
+    async def _m():
+        await store.init()
+        await store.execute("UPDATE users SET username=? WHERE username=(SELECT username FROM users ORDER BY id LIMIT 1)",
+                            (args[0],))
+        await store.execute("UPDATE sessions SET username=?", (args[0],))
+    asyncio.run(_m())
+    print(args[0])
+elif cmd == "set-pass":
+    import asyncio
+    from app import security, store
+    async def _m():
+        await store.init()
+        await store.execute("UPDATE users SET pass_hash=? WHERE username=(SELECT username FROM users ORDER BY id LIMIT 1)",
+                            (security.hash_password(args[0]),))
+        await store.execute("DELETE FROM sessions")
+    asyncio.run(_m())
+    print("ok")
+elif cmd == "user":
+    import asyncio
+    from app import store
+    async def _m():
+        await store.init()
+        row = await store.one("SELECT username FROM users ORDER BY id LIMIT 1")
+        print(row["username"] if row else "admin")
+    asyncio.run(_m())
+PY
+}
+
+svc() { systemctl "$1" "$SERVICE" >/dev/null 2>&1; }
+
+need_root() {
+    [ "$(id -u)" -eq 0 ] && return 0
+    [ "${QP_DEMO:-0}" = "1" ] && return 0        # 演示/测试环境放行
+    c_err "请用 root 或 sudo 运行"; exit 1
+}
+
+restart_and_report() {
+    if systemctl is-active --quiet "$SERVICE" 2>/dev/null || svc start; then
+        svc restart && c_ok "面板已重启" || c_warn "重启失败，用 cx log 看日志"
+    else
+        c_warn "systemd 服务未运行，请手动启动：systemctl start $SERVICE"
+    fi
+}
+
+show_info() {
+    local port entry https user pwd ip scheme tail
+    port="$(py get port)"; entry="$(py get entry)"; https="$(py get https)"; user="$(py user)"
+    [ "$https" = "True" ] && scheme=https || scheme=http
+    if [ -n "$entry" ]; then tail="/$entry"; else tail="/"; fi
+    ip="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -vE '^169\.254\.|^$' | head -1)"
+    pwd="$(awk '/初始口令/{print $2}' "$PASS_FILE" 2>/dev/null)"
+    [ -n "$pwd" ] || pwd="$(awk '/初始口令/{print $2}' "$PANEL_DIR/server/panel/initial_password.txt" 2>/dev/null)"
+    line
+    echo " 面板地址   ${scheme}://${ip:-<服务器IP>}:${port}${tail}"
+    echo " 登录账号   ${user}"
+    [ -n "$pwd" ] && echo " 初始口令   ${pwd}"
+    echo " 安全入口   $([ -n "$entry" ] && echo "已开启 /$entry" || echo "未开启（根路径可直接访问）")"
+    echo " 加密访问   $([ "$https" = "True" ] && echo "HTTPS 已开启" || echo "HTTP（可 cx https on 开启）")"
+    echo " 服务状态   $(systemctl is-active "$SERVICE" 2>/dev/null || echo unknown)"
+    echo " 数据目录   $PANEL_DIR"
+    line
+    c_warn "想换个登录地址：cx entry 自定义后缀（例如 cx entry qp_$(head -c 6 /dev/urandom | md5sum | cut -c1-8)）"
+}
+
+ask() { # ask <提示> <默认值> → echo 结果
+    local prompt="$1" def="${2:-}" ans
+    read -r -p "$prompt${def:+ [$def]}: " ans || true
+    echo "${ans:-$def}"
+}
+
+do_port() {
+    local cur new
+    cur="$(py get port)"
+    new="$(ask "新端口（当前 $cur）" "$cur")"
+    [ -n "$new" ] || return
+    if ! [[ "$new" =~ ^[0-9]+$ ]] || [ "$new" -lt 1 ] || [ "$new" -gt 65535 ]; then
+        c_err "端口必须是 1-65535 的数字"; return
+    fi
+    [ "$new" = "$cur" ] && { c_warn "端口未变化"; return; }
+    py port "$new" >/dev/null || { c_err "写入配置失败"; return; }
+    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+        ufw allow "${new}/tcp" >/dev/null 2>&1 || true
+    fi
+    c_ok "端口已改为 $new（记得在云安全组放行 ${new}/tcp）"
+    restart_and_report
+}
+
+do_entry() {
+    local cur new
+    cur="$(py get entry)"
+    echo "安全入口＝登录地址后面的那一段，例如 cx entry qp_8f3a2c → http://IP:端口/qp_8f3a2c"
+    echo "留空或输入 off 表示关闭（回到根路径访问）。"
+    new="$(ask "安全入口（当前 ${cur:-未开启}）" "${cur:-}")"
+    if [ -n "$new" ] && [ "$new" != "off" ] && ! [[ "$new" =~ ^[A-Za-z0-9_-]{3,32}$ ]]; then
+        c_err "只能用 3-32 位字母、数字、下划线、减号"; return
+    fi
+    py entry "$new" >/dev/null || { c_err "写入配置失败"; return; }
+    local saved; saved="$(py get entry)"
+    if [ -n "$saved" ]; then
+        local port; port="$(py get port)"
+        c_ok "安全入口已设为 /$saved"
+        echo "     新地址：http://$(hostname -I | awk '{print $1}'):${port}/${saved}"
+        echo "     直接访问根路径会返回 404，扫描器找不到登录页。"
+    else
+        c_ok "安全入口已关闭，根路径可直接访问"
+    fi
+    restart_and_report
+}
+
+do_account() {
+    local cur user
+    cur="$(py user)"
+    user="$(ask "新用户名（当前 $cur，回车不改）" "")"
+    if [ -n "$user" ] && [ "$user" != "$cur" ]; then
+        if ! [[ "$user" =~ ^[A-Za-z0-9_@.-]{3,32}$ ]]; then c_err "用户名 3-32 位，仅字母数字与 _ @ . -"; return; fi
+        py set-user "$user" >/dev/null && c_ok "用户名已改为 $user"
+    fi
+    read -r -s -p "新口令（回车则随机生成 16 位）: " pwd || true; echo
+    if [ -z "$pwd" ]; then
+        pwd="$(py random-pass)"
+        c_ok "新口令：$pwd"
+        echo "$pwd" > "$PASS_FILE.tmp" && mv "$PASS_FILE.tmp" "$PASS_FILE"
+    else
+        [ ${#pwd} -ge 8 ] || { c_err "口令至少 8 位"; return; }
+        py set-pass "$pwd" >/dev/null && c_ok "口令已更新"
+    fi
+    c_warn "所有已登录会话已失效，请用新账号重新登录面板"
+}
+
+do_https() {
+    local cur ans
+    cur="$(py get https)"
+    if [ "$cur" = "True" ]; then
+        ans="$(ask "面板 HTTPS 当前已开启，输入 off 关闭 / 回车保持不变" "")"
+        [ "$ans" = "off" ] || { c_warn "未改动"; return; }
+        py https off >/dev/null && c_ok "HTTPS 已关闭，改用 http 访问"
+    else
+        ans="$(ask "开启面板 HTTPS（自签证书，浏览器会提示不受信任，确认继续输入 y）" "n")"
+        [ "$ans" = "y" ] || { c_warn "未改动"; return; }
+        py https on >/dev/null || { c_err "开启失败，看 cx log"; return; }
+        c_ok "HTTPS 已开启（自签证书，首次访问需手动信任）"
+    fi
+    restart_and_report
+}
+
+do_uninstall() {
+    local ans
+    ans="$(ask "确认卸载 QuicPanel 面板本体？站点文件与数据库数据会保留（输入 yes）" "no")"
+    [ "$ans" = "yes" ] || { c_warn "已取消"; return; }
+    systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/${SERVICE}.service /usr/local/bin/cx /usr/local/bin/CX /usr/local/bin/qp
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    c_ok "面板已卸载。站点在 /www/wwwroot，数据库数据未动，面板目录 $PANEL_DIR 保留（可手动删除）"
+}
+
+menu() {
+    while true; do
+        echo
+        line
+        echo "  QuicPanel 管理菜单"
+        line
+        cat <<'EOF'
+  1) 查看面板信息（地址 / 账号 / 口令）
+  2) 重启面板
+  3) 停止面板
+  4) 启动面板
+  5) 修改面板端口
+  6) 修改安全入口（登录地址）
+  7) 修改用户名 / 口令
+  8) 开启 / 关闭 HTTPS（加密访问）
+  9) 查看面板日志
+ 10) 卸载面板
+  0) 退出
+EOF
+        local c
+        read -r -p "请输入序号: " c || exit 0
+        case "$c" in
+            1) show_info ;;
+            2) restart_and_report ;;
+            3) svc stop && c_ok "面板已停止" || c_err "停止失败" ;;
+            4) svc start && c_ok "面板已启动" || c_err "启动失败" ;;
+            5) do_port ;;
+            6) do_entry ;;
+            7) do_account ;;
+            8) do_https ;;
+            9) tail -n 60 "$PANEL_DIR/logs/panel.log" 2>/dev/null || c_warn "暂无日志" ;;
+            10) do_uninstall; exit 0 ;;
+            0|q|quit|exit) exit 0 ;;
+            *) c_err "无效序号" ;;
+        esac
+    done
+}
+
+need_root
+case "${1:-menu}" in
+    menu|"")    menu ;;
+    info|status) show_info ;;
+    restart)    restart_and_report ;;
+    start)      svc start && c_ok "面板已启动" ;;
+    stop)       svc stop && c_ok "面板已停止" ;;
+    log)        tail -n "${2:-100}" "$PANEL_DIR/logs/panel.log" ;;
+    port)       [ -n "${2:-}" ] || { c_err "用法: cx port 8899"; exit 1; }
+                py port "$2" >/dev/null && c_ok "端口已改为 $2" && restart_and_report ;;
+    entry)      [ -n "${2:-}" ] || { c_err "用法: cx entry qp_8f3a（cx entry off 关闭）"; exit 1; }
+                py entry "$2" >/dev/null || { c_err "写入失败"; exit 1; }
+                if [ -n "$(py get entry)" ]; then
+                    c_ok "安全入口已设为 /$(py get entry)（直接访问根路径会 404）"
+                else
+                    c_ok "安全入口已关闭，根路径可直接访问"
+                fi
+                restart_and_report ;;
+    account)    py set-user "$2" >/dev/null && c_ok "用户名已改为 $2" ;;
+    password)   p="$(py random-pass)"; printf '%s\n' "$p" > "$PASS_FILE"; c_ok "新口令：$p" ;;
+    https)      py https "${2:-on}" >/dev/null && c_ok "HTTPS: $(py get https)" && restart_and_report ;;
+    uninstall)  do_uninstall ;;
+    *)          sed -n '2,15p' "$0" ;;
+esac

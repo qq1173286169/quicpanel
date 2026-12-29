@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# QuicPanel 命令行小工具
+set -euo pipefail
+PANEL_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+cd "$PANEL_DIR"
+
+case "${1:-help}" in
+    status)
+        systemctl status quicpanel --no-pager -l | head -12 || true
+        echo
+        curl -fsS "http://127.0.0.1:${QP_PORT:-8888}/api/health" && echo || echo "面板未响应"
+        ;;
+    restart) systemctl restart quicpanel && echo "已重启" ;;
+    stop)    systemctl stop quicpanel && echo "已停止" ;;
+    log)     tail -n "${2:-100}" "$PANEL_DIR/logs/panel.log" ;;
+    password)
+        NEW="$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)"
+        ./venv/bin/python - "$NEW" <<'PY'
+import asyncio, sys
+from app import security, store
+
+async def main():
+    pwd = sys.argv[1]
+    await store.init()
+    await store.execute("UPDATE users SET pass_hash=? WHERE username='admin'",
+                        (security.hash_password(pwd),))
+    print("新口令：", pwd)
+
+asyncio.run(main())
+PY
+        ;;
+    port)
+        NEWPORT="${2:?用法: qp port 8888}"
+        sed -i "s|--port [0-9]\+|--port ${NEWPORT}|; s|QP_PORT=[0-9]\+|QP_PORT=${NEWPORT}|" \
+            /etc/systemd/system/quicpanel.service
+        systemctl daemon-reload && systemctl restart quicpanel && echo "面板端口已改为 ${NEWPORT}"
+        ;;
+    uninstall)
+        systemctl disable --now quicpanel 2>/dev/null || true
+        rm -f /etc/systemd/system/quicpanel.service /usr/local/bin/qp
+        echo "已卸载面板本体，站点与数据库数据保留在 /www"
+        ;;
+    *) sed -n '2,3p' "$0"; echo "用法: qp {status|restart|stop|log|password|port|uninstall}" ;;
+esac

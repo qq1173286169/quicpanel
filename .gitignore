@@ -1,0 +1,17 @@
+# 运行态与演示数据不进仓库
+demo/
+__pycache__/
+*.pyc
+*.pyo
+.Python
+backup/
+
+# 打包产物
+*.zip
+*.tar.gz
+!releases/*.json
+
+# 本地测试残留
+/tmp/
+*.log
+.DS_Store

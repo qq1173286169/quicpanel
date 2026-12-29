@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuicPanel · 轻量服务器面板</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2335e0a1'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' font-family='monospace' font-weight='700' fill='%2304140e'%3EQ%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+
+<!-- 登录 -->
+<div class="login-wrap" id="login" hidden>
+  <form class="login-card" id="login-form" autocomplete="off">
+    <div class="brand">
+      <div class="brand-mark">Q</div>
+      <div>
+        <div class="brand-name">QuicPanel</div>
+        <div class="brand-sub">HTTP/3 ready · 轻量服务器面板</div>
+      </div>
+    </div>
+    <div class="field">
+      <label>用户名</label>
+      <input type="text" name="username" value="admin" required>
+    </div>
+    <div class="field">
+      <label>口令</label>
+      <input type="password" name="password" placeholder="初始口令见 /www/server/panel/initial_password.txt" required>
+    </div>
+    <div class="login-err" id="login-err"></div>
+    <button class="btn primary block" type="submit">登录</button>
+  </form>
+</div>
+
+<!-- 主体 -->
+<div class="shell" id="shell" hidden>
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">Q</div>
+      <div>
+        <div class="brand-name">QuicPanel</div>
+        <div class="brand-sub" id="brand-ver">v1.5.0</div>
+      </div>
+    </div>
+    <nav id="nav"></nav>
+    <div class="nav-gap"></div>
+    <div class="nav-foot">
+      <div id="foot-host" class="mono">—</div>
+      <div id="foot-h3" style="margin-top:6px">—</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="btn sm menu-btn" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
+      <h1 id="page-title">概览</h1>
+      <span class="sub" id="page-sub"></span>
+      <div class="top-right">
+        <span class="badge" id="top-update" hidden></span>
+        <span class="badge" id="top-demo" hidden>演示模式</span>
+        <span class="badge mono" id="top-user">admin</span>
+        <button class="btn sm ghost" id="btn-logout">退出</button>
+      </div>
+    </header>
+    <div class="view" id="view"></div>
+  </div>
+</div>
+
+<div id="modal-root"></div>
+<div id="toasts"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

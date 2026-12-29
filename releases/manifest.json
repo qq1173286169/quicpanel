@@ -1,0 +1,42 @@
+{
+  "channel": "stable",
+  "published": "2026-12-29",
+  "panel": {
+    "version": "1.5.0",
+    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.5.0/quicpanel-1.5.0.tar.gz",
+    "sha256": "",
+    "notes": [
+      "WAF 拦截页升级为类 Cloudflare 品牌页：带 Ray ID / 时间 / 来源 IP / 访问域名 / 命中维度，独立错误页（403 拦截、429 限速、511 验证）",
+      "新增「盾」= Under Attack 模式：一键临时强化，限速收紧到 5r/s，首次访问非静态资源先过一次 JS 验证（30 分钟通行 cookie），支持 1/6/24 小时定时自动关",
+      "规则分两级动作：确定的攻击直接 403，可疑行为只送验证页，减少误杀真人",
+      "新增自动封禁：后台每 2 分钟按日志统计，同一 IP 在窗口期内被拦超阈值自动拉黑并到期解封，白名单永不封",
+      "面板新增封禁名单（手动封 / 逐条解封 / 全部解封）与拦截页在线预览（三张页子直接看效果）"
+    ]
+  },
+  "components": {
+    "nginx": {
+      "recommended": "1.31.11",
+      "notes": "官方 mainline，含 QUIC，用自编 OpenSSL 3.5 + PCRE2 10.50 编译"
+    },
+    "openssl": {
+      "recommended": "3.5.10",
+      "notes": "3.5 稳定线最新，原生 QUIC 接口，0-RTT 可用"
+    },
+    "pcre2": {
+      "recommended": "10.50",
+      "notes": "官方 releases 最新，带 JIT"
+    },
+    "php": {
+      "recommended": "8.6.1",
+      "notes": "另含 8.5.14 / 8.4.29 可选"
+    },
+    "mysql": {
+      "recommended": "8.4.13",
+      "notes": "LTS 8.4 线最新；创新版 26.10.0 可另选"
+    },
+    "redis": {
+      "recommended": "8.12.2",
+      "notes": "官方源码编译，镜像自动择优"
+    }
+  }
+}
