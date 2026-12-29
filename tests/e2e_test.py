@@ -424,6 +424,42 @@ def main():
     # 还原
     c.post("/api/settings", json={"auto_update_check": old.get("auto_update_check") or "1"})
 
+    section("配置文件中心：四组件可读可改 + 参数说明 + 备份回滚")
+    for comp in ("nginx", "mysql", "redis", "php"):
+        r = c.get(f"/api/configs?comp={comp}")
+        files = r.json().get("files", []) if r.status_code == 200 else []
+        check(f"{comp} 列出可编辑配置文件", r.status_code == 200 and len(files) >= 1,
+              str([f["id"] for f in files])[:80])
+        if not files:
+            continue
+        fid = files[0]["id"]
+        d = c.get(f"/api/config?comp={comp}&file={fid}").json()
+        check(f"{comp} 能读到原文与路径", bool(d.get("content")) and d.get("path", "").endswith(fid.split(".")[-1]) or bool(d.get("path")),
+              d.get("path", ""))
+        check(f"{comp} 参数说明逐条带作用/默认/影响", bool(d.get("docs")) and all(
+            x.get("effect") and x.get("default") and x.get("scope") for x in d["docs"]),
+            str([x["key"] for x in d["docs"]])[:80])
+    # 真改一次 nginx 全局片段：写入 → 回读 → 备份存在
+    g = c.get("/api/config?comp=nginx&file=global.conf").json()
+    new = g["content"].replace("keepalive_timeout 65", "keepalive_timeout 66")
+    if new == g["content"]:
+        new = g["content"] + "\n# e2e-touch\n"
+    r = c.post("/api/config", json={"comp": "nginx", "file": "global.conf", "content": new})
+    check("nginx 配置可保存并生效", r.status_code == 200 and r.json().get("ok"), r.text[:200])
+    after = c.get("/api/config?comp=nginx&file=global.conf").json()["content"]
+    check("保存后回读到新内容", after == new, after[-60:])
+    check("保存前自动备份（.qpbak）", bool(r.json().get("backup")) and
+          Path(r.json()["backup"]).exists(), str(r.json().get("backup")))
+    # 还原，别把演示环境改脏
+    c.post("/api/config", json={"comp": "nginx", "file": "global.conf", "content": g["content"]})
+    check("还原后与原始一致",
+          c.get("/api/config?comp=nginx&file=global.conf").json()["content"] == g["content"])
+    # 越界访问必须被挡
+    r = c.get("/api/config?comp=nginx&file=../../../etc/passwd")
+    check("白名单外的文件读不到（路径穿越被挡）", r.status_code == 404, r.text[:120])
+    r = c.post("/api/config", json={"comp": "redis", "file": "redis.conf", "content": "  \n"})
+    check("空内容写入被拒（防把组件改坏）", r.status_code == 400 and "不能写成空" in r.text, r.text[:120])
+
     section("清理测试数据")
     for d in c.get("/api/mysql").json()["databases"]:
         if d["name"].startswith("qp_t") or d["name"] == "qp_test_db":

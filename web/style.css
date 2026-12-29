@@ -392,3 +392,22 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
 .tls-chip.on input { background: var(--accent, #4c8dff); border-color: var(--accent, #4c8dff); }
 .tls-chip.on input::after { content: ""; position: absolute; left: 3px; top: 0px;
   width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+
+/* ---- 配置文件中心 ---- */
+.cfg-role { font-size: 12px; color: var(--muted, #8b91a0); background: rgba(76,141,255,.06);
+  border-left: 2px solid var(--accent, #4c8dff); padding: 7px 10px; border-radius: 6px; margin-bottom: 10px; line-height: 1.6; }
+.cfg-wrap { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 900px) { .cfg-wrap { grid-template-columns: minmax(0, 1fr); } }
+.cfg-edit textarea { width: 100%; min-height: 420px; font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 18px; white-space: pre; overflow: auto; tab-size: 4; }
+.cfg-docs { max-height: 470px; overflow: auto; border: 1px solid var(--line, #22252c); border-radius: 8px; padding: 8px; }
+.cfg-docs-head { font-size: 12px; color: var(--muted, #8b91a0); margin-bottom: 8px; position: sticky; top: 0;
+  background: var(--card, #14171d); padding: 2px 0 6px; }
+.cfg-doc { border: 1px solid var(--line, #22252c); border-radius: 7px; padding: 8px 10px; margin-bottom: 8px; cursor: pointer; }
+.cfg-doc:hover, .cfg-doc.on { border-color: var(--accent, #4c8dff); background: rgba(76,141,255,.05); }
+.cfg-doc-t { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; font-size: 12.5px; }
+.cfg-doc-t .mono { font-size: 11px; color: var(--muted, #8b91a0); }
+.cfg-doc-v { font-size: 11px; color: #9aa3b2; margin: 4px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-doc-l { font-size: 12px; line-height: 1.65; color: #c3cad6; margin-top: 3px; }
+.cfg-doc-l b { color: var(--muted, #8b91a0); font-weight: 500; margin-right: 6px; }
+.cfg-doc-l.tip { color: #d8b26a; }

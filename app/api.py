@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from . import (appbuild, cert_mgr, core, cron_mgr, files_mgr, mysql_mgr, nginx_mgr, optimize,
+from . import (appbuild, cert_mgr, config_mgr, core, cron_mgr, files_mgr, mysql_mgr, nginx_mgr, optimize,
                panelcfg, php_mgr, qrlogin, redis_mgr, report, security, stats, store, sysinfo,
                tasks, updater, versions, waf)
 from .core import PANEL_DIR, WWWROOT, sh
@@ -956,6 +956,39 @@ async def redis_install(payload: dict = Body(default={}), user: str = auth):
     task_id = await redis_mgr.install(version)
     await store.audit("redis-install", version, user)
     return {"ok": True, "task_id": task_id, "version": version}
+
+
+# ------------------------------------------------------------ 配置文件中心
+@router.get("/configs")
+async def configs_list(comp: str = Query("nginx"), user: str = auth):
+    return {"comp": comp, "files": config_mgr.files(comp)}
+
+
+@router.get("/config")
+async def config_read(comp: str = Query(...), file: str = Query(...), user: str = auth):
+    try:
+        return config_mgr.read(comp, file)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"配置文件不存在：{exc}") from exc
+
+
+@router.post("/config")
+async def config_write(payload: dict = Body(...), user: str = auth):
+    comp = (payload.get("comp") or "").strip()
+    file_id = (payload.get("file") or "").strip()
+    content = payload.get("content")
+    if not comp or not file_id or not isinstance(content, str):
+        raise HTTPException(400, "要传 comp / file / content")
+    if len(content) > 1024 * 1024:
+        raise HTTPException(400, "内容超过 1MB，配置文件不该这么大")
+    try:
+        res = config_mgr.write(comp, file_id, content, payload.get("version"))
+    except FileNotFoundError as exc:
+        raise HTTPException(404, f"配置文件不存在：{exc}") from exc
+    await store.audit("config-write", f"{comp}/{file_id}", user)
+    if not res.get("ok") and not res.get("rolled_back"):
+        raise HTTPException(400, res.get("output") or "写入后重载失败（配置本身是合法的）")
+    return res
 
 
 @router.get("/redis/config")

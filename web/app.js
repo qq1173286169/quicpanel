@@ -867,6 +867,7 @@ VIEWS.mysql = async () => {
       `删除数据库 <b>${esc(rec.name)}</b> 及用户 <b>${esc(rec.db_user)}</b>？数据不可恢复。`,
       async () => { await api(`/mysql/databases/${id}`, { method: 'DELETE' }); toast('已删除'); route(); }, '删除');
   });
+  await mountConfig('mysql');
 };
 
 /* ------------------------------------------------------------------ PHP */
@@ -944,6 +945,7 @@ VIEWS.php = async () => {
       watchTask(r.task_id, '编译安装 PHP', route);
     },
   });
+  await mountConfig('php');
 };
 
 function extModal(version, catalog, installed) {
@@ -1481,7 +1483,113 @@ define('WP_REDIS_PORT', ${esc(d.port)});</pre>
       route();
     } catch (e) { toast(e.message, 'err', 6000); }
   };
+  await mountConfig('redis');
 };
+
+
+/* ------------------------------------------------------------- 配置文件中心
+   Nginx / MySQL / Redis / PHP 的主配置都能在面板里直接改：
+   左边编辑原文，右边按行列出每条指令「作用 / 默认值 / 影响范围 / 建议」，
+   保存前备份、保存后跑组件自己的语法校验，不通过自动回滚。 */
+const CFG_META = {
+  nginx:  { title: 'Nginx 配置文件', sub: '改完自动 nginx -t + reload' },
+  mysql:  { title: 'MySQL 配置文件', sub: '改完校验并重启 mysqld 才生效' },
+  redis:  { title: 'Redis 配置文件', sub: '改完重启 Redis 才生效' },
+  php:    { title: 'PHP 配置文件', sub: '每个版本独立 php.ini，只影响该版本' },
+};
+
+async function mountConfig(comp) {
+  const host = document.createElement('div');
+  host.className = 'cfg-slot';
+  host.style.marginTop = '14px';
+  $('#view').appendChild(host);
+  await configCard(comp, host);
+}
+
+async function configCard(comp, host) {
+  if (!host) return;
+  const meta = CFG_META[comp] || { title: '配置文件', sub: '' };
+  host.innerHTML = `<div class="card"><div class="card-head"><div class="card-title">${esc(meta.title)}</div>
+      <div class="card-actions"><span class="muted" style="font-size:11.5px">${esc(meta.sub)}</span></div></div>
+      <div class="muted" style="font-size:12px">读取文件清单…</div></div>`;
+  let list;
+  try { list = (await api(`/configs?comp=${comp}`)).files || []; }
+  catch (e) { host.innerHTML = `<div class="card"><div class="card-title">${esc(meta.title)}</div>
+      <div class="muted">${esc(e.message)}</div></div>`; return; }
+  if (!list.length) {
+    host.innerHTML = `<div class="card"><div class="card-head"><div class="card-title">${esc(meta.title)}</div></div>
+      <div class="muted" style="font-size:12.5px">这个组件还没安装，装好后会自动出现可编辑的配置文件。</div></div>`;
+    return;
+  }
+  const cur = (state.cfgSel && state.cfgSel[comp]) || list[0].id;
+  let d;
+  try { d = await api(`/config?comp=${comp}&file=${encodeURIComponent(cur)}`); }
+  catch (e) { host.innerHTML = `<div class="card"><div class="muted">${esc(e.message)}</div></div>`; return; }
+  state.cfgSel = state.cfgSel || {};
+  state.cfgSel[comp] = d.id;
+
+  host.innerHTML = `
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">${esc(meta.title)}</div>
+        <div class="card-actions"><span class="mono muted" style="font-size:11px">${esc(d.path)}</span></div>
+      </div>
+      <div class="chip-row" id="cfg-files" style="margin-bottom:10px">
+        ${list.map(f => `<div class="chip ${f.id === d.id ? 'on' : ''}" data-f="${esc(f.id)}" title="${esc(f.role)}">${esc(f.title)}</div>`).join('')}
+      </div>
+      <div class="cfg-role">这个文件管什么：${esc(list.find(f => f.id === d.id)?.role || '')}</div>
+      <div class="cfg-wrap">
+        <div class="cfg-edit">
+          <textarea id="cfg-text" spellcheck="false" wrap="off">${esc(d.content)}</textarea>
+          <div class="card-actions" style="margin-top:8px">
+            <button class="btn sm primary" id="cfg-save">保存并生效</button>
+            <button class="btn sm" id="cfg-reload">重新读取</button>
+            <span class="muted" style="font-size:11.5px">保存前自动备份，语法不过自动回滚</span>
+          </div>
+        </div>
+        <div class="cfg-docs">
+          <div class="cfg-docs-head">参数说明 <span class="muted">（${d.docs.length} 条命中）</span></div>
+          ${d.docs.length ? d.docs.map(x => `
+            <div class="cfg-doc" data-line="${x.line}">
+              <div class="cfg-doc-t"><b>${esc(x.key)}</b><span class="mono">第 ${x.line} 行</span></div>
+              <div class="cfg-doc-v mono">${esc(x.value)}</div>
+              <div class="cfg-doc-l"><b>作用</b>${esc(x.effect)}</div>
+              <div class="cfg-doc-l"><b>默认</b>${esc(x.default)}</div>
+              <div class="cfg-doc-l"><b>影响范围</b>${esc(x.scope)}</div>
+              ${x.tip ? `<div class="cfg-doc-l tip"><b>建议</b>${esc(x.tip)}</div>` : ''}
+            </div>`).join('') : `<div class="muted" style="font-size:12px;padding:10px">
+              这个文件里的指令暂没有内置说明（说明库覆盖 nginx / mysql / redis / php 的常用参数）。</div>`}
+        </div>
+      </div>
+    </div>`;
+
+  $$('#cfg-files .chip', host).forEach(c => c.onclick = () => {
+    state.cfgSel[comp] = c.dataset.f; configCard(comp, host);
+  });
+  $('#cfg-reload', host).onclick = () => configCard(comp, host);
+  $$('.cfg-doc', host).forEach(el => el.onclick = () => {
+    const ta = $('#cfg-text', host), line = +el.dataset.line;
+    const lines = ta.value.split('\n');
+    let pos = 0;
+    for (let i = 0; i < line - 1 && i < lines.length; i++) pos += lines[i].length + 1;
+    ta.focus();
+    ta.setSelectionRange(pos, pos + (lines[line - 1] || '').length);
+    ta.scrollTop = Math.max(0, (line - 6) * 18);
+    $$('.cfg-doc', host).forEach(x => x.classList.remove('on'));
+    el.classList.add('on');
+  });
+  $('#cfg-save', host).onclick = async () => {
+    const content = $('#cfg-text', host).value;
+    try {
+      const r = await api('/config', { method: 'POST', body: { comp, file: d.id, content } });
+      if (r.ok) toast('已保存并生效（已备份原文件）');
+      else toast('已保存但重载失败：' + (r.output || ''), 'err', 6000);
+    } catch (e) {
+      toast(e.message, 'err', 7000);
+    }
+    configCard(comp, host);
+  };
+}
 
 /* ------------------------------------------------------------------ 更新 */
 VIEWS.updates = async (force = false) => {
@@ -1807,6 +1915,7 @@ VIEWS.optimize = async () => {
     const r = await api('/optimize', { method: 'POST', body: { values: collect() } });
     showResult(r);
   };
+  await mountConfig('nginx');
 };
 
 /* ------------------------------------------------------------------ WAF */

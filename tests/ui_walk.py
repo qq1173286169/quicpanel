@@ -119,6 +119,24 @@ def main():
         page.click(".sheet [data-cancel]")
         page.wait_for_timeout(400)
 
+        # 配置文件中心：四个组件页都有编辑区 + 参数说明
+        for comp, view in (("nginx", "optimize"), ("mysql", "mysql"),
+                           ("redis", "redis"), ("php", "php")):
+            page.evaluate(f"location.hash = {view!r}")
+            page.wait_for_selector("#cfg-text", timeout=15000)
+            page.wait_for_timeout(400)
+            docs = page.eval_on_selector_all(".cfg-doc", "e => e.length")
+            title = page.inner_text(".cfg-slot .card-title")
+            ok(f"{comp} 页有配置文件编辑区（{title}）", bool(docs), f"docs={docs}")
+        # 点说明条目会跳到对应行
+        page.evaluate("location.hash = 'optimize'")
+        page.wait_for_selector("#cfg-text", timeout=15000)
+        page.wait_for_timeout(400)
+        page.eval_on_selector(".cfg-doc", "e => e.click()")
+        page.wait_for_timeout(300)
+        sel = page.evaluate("(() => { const t=document.querySelector('#cfg-text'); return t.value.slice(t.selectionStart, t.selectionEnd); })()")
+        ok("点参数说明会定位到对应配置行", sel.strip() != "", sel[:60])
+
         # 报表：时间档切换真的重新拉数据
         page.evaluate("location.hash = 'report'")
         page.wait_for_timeout(1800)
