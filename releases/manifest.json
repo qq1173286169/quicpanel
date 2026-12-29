@@ -4,7 +4,7 @@
   "panel": {
     "version": "1.6.2",
     "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.6.2/quicpanel-1.6.2.tar.gz",
-    "sha256": "3151b5363eeb3cdf418f1abd2019615723869f5762fddee102fe483e19f335e1",
+    "sha256": "18155cc28faf8bca787215d1dc09bc6247a1e7e9c1e4e53bb0ec2eb7b6ea0bfc",
     "notes": [
       "前端导航竞态修复：快速切页时旧页面的晚到请求不再覆盖当前页，也不再一直转圈",
       "PHP 扩展目录带 12 小时缓存 + 6 秒总预算，离线/被墙也不再卡住面板（异步线程池，不占事件循环）",

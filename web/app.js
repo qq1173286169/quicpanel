@@ -509,10 +509,10 @@ function siteForm(site, meta) {
           <option value="static" ${site?.kind === 'static' ? 'selected' : ''}>纯静态</option>
           <option value="proxy" ${site?.kind === 'proxy' ? 'selected' : ''}>反向代理</option>
         </select></div>
-      <div class="field"><label>PHP 版本</label>
+      <div class="field" id="f-php-wrap"><label>PHP 版本</label>
         <select id="f-php">${(phpVers.length ? phpVers : ['8.6']).map(v =>
           `<option ${site?.php_version === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
-      <div class="field"><label>反代目标（仅反代站点）</label>
+      <div class="field" id="f-proxy-wrap"><label>反代目标（仅反代站点）</label>
         <input type="text" id="f-proxy" value="${esc(site?.proxy_pass || '')}" placeholder="http://127.0.0.1:3000"></div>
       <div class="field"><label>伪静态</label>
         <select id="f-rewrite">${rwPresets.map(r =>
@@ -547,6 +547,8 @@ function siteForm(site, meta) {
       : (kind === 'static' ? '静态站只能选「不使用 / 单页应用 SPA」（其他预设要 PHP 解释器）'
                           : '反代站的请求全给后端，伪静态只能用「不使用」');
     if (kind === 'proxy') { sel.value = 'none'; }
+    $('#f-php-wrap', sheet).style.display = kind === 'php' ? '' : 'none';
+    $('#f-proxy-wrap', sheet).style.display = kind === 'proxy' ? '' : 'none';
   };
 
   openModal({
