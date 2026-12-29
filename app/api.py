@@ -1,6 +1,7 @@
 """HTTP API：面板前端唯一的数据入口。"""
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import json
@@ -122,11 +123,12 @@ async def change_password(body: PasswordBody, user: str = auth):
 async def overview(user: str = auth):
     nginx_sites = await store.list_sites()
     nginx_mgr.set_sites(nginx_sites)
-    data = sysinfo.overview()
+    # psutil / 子进程这些同步活儿扔进线程池，免得一个页面把整个事件循环卡住
+    data = await asyncio.to_thread(sysinfo.overview)
     data["version"] = updater.local_version()
-    data["services"] = sysinfo.services()
-    data["http3"] = sysinfo.http3_status()
-    data["top"] = sysinfo.top_processes()
+    data["services"] = await asyncio.to_thread(sysinfo.services)
+    data["http3"] = await asyncio.to_thread(sysinfo.http3_status)
+    data["top"] = await asyncio.to_thread(sysinfo.top_processes)
     data["sites"] = {"total": len(nginx_sites),
                      "http3": len([s for s in nginx_sites if s["http3"] and s["ssl"] and s["enabled"]])}
     data["dbs"] = len(await store.list_dbs())
@@ -171,6 +173,8 @@ def _prepare_site(body: SiteBody) -> dict:
         raise HTTPException(400, "反代站点必须填目标地址，例如 http://127.0.0.1:3000")
     if body.http3 and not body.ssl:
         raise HTTPException(400, "HTTP/3 需要证书：请先开启 SSL（或让面板自签）")
+    if body.rewrite and not nginx_mgr.preset_allowed(body.kind, body.rewrite):
+        raise HTTPException(400, "伪静态预设和站点类型不匹配：静态站选「不使用 / 单页应用 SPA」，反代站只能选「不使用」")
     return {"name": body.name, "slug": name, "root": str(root), "domains": domains}
 
 
@@ -184,7 +188,8 @@ async def sites_list(user: str = auth):
         s["conf"] = str(nginx_mgr.conf_path(s["name"]))
     return {"sites": data, "nginx": nginx_info,
             "rewrites": list(nginx_mgr.REWRITES),
-            "rewrite_presets": [{"key": k, "title": v["title"]}
+            "rewrite_presets": [{"key": k, "title": v["title"],
+                                 "kinds": list(nginx_mgr.preset_kinds(k))}
                                 for k, v in nginx_mgr.REWRITE_PRESETS.items()]}
 
 
@@ -243,6 +248,8 @@ async def sites_patch(site_id: int, body: SitePatch, user: str = auth):
              for k, v in body.model_dump(exclude_none=True).items()}
     if patch.get("http3") and patch.get("ssl") is None and not site["ssl"]:
         raise HTTPException(400, "开启 HTTP/3 前请先开启 SSL")
+    if patch.get("rewrite") and not nginx_mgr.preset_allowed(patch.get("kind") or site["kind"], patch["rewrite"]):
+        raise HTTPException(400, "伪静态预设和站点类型不匹配，换个预设或改站点类型")
     await store.update_site(site_id, **patch)
     site = await store.get_site(site_id)
     if site["kind"] == "php":
@@ -340,9 +347,13 @@ async def nginx_info(user: str = auth):
 @router.get("/php")
 async def php_list(user: str = auth):
     latest = await versions.latest_php()
-    items = php_mgr.list_versions()
-    for item in items:
-        item["ini_values"] = versions.php_ini_values(item["version"])
+    def _collect() -> list[dict]:
+        rows = php_mgr.list_versions()
+        for row in rows:
+            row["ini_values"] = versions.php_ini_values(row["version"])
+        return rows
+
+    items = await asyncio.to_thread(_collect)
     return {"versions": items, "latest": latest, "ini_keys": list(php_mgr.INI_DEFAULTS),
             "ini_defaults": dict(php_mgr.INI_DEFAULTS)}
 
@@ -381,8 +392,10 @@ async def php_ext(version: str, user: str = auth):
 
 
 @router.get("/php/{version}/extensions/catalog")
-async def php_ext_catalog(version: str, user: str = auth):
-    return {"version": version, "catalog": php_mgr.ext_catalog(version)}
+async def php_ext_catalog(version: str, refresh: bool = False, user: str = auth):
+    # 走线程池：里面要访问 pecl.php.net，绝不能占着事件循环
+    cat = await asyncio.to_thread(php_mgr.ext_catalog, version, refresh)
+    return {"version": version, "catalog": cat}
 
 
 @router.post("/php/{version}/extensions/install")
@@ -426,6 +439,9 @@ async def mysql_root_pwd(password: str = Body(..., embed=True), user: str = auth
 
 @router.post("/mysql/databases")
 async def mysql_create(body: DBBody, user: str = auth):
+    exist = [d for d in await store.list_dbs() if d["name"] == body.name]
+    if exist:
+        raise HTTPException(400, f"同名数据库已存在：{body.name}")
     res = mysql_mgr.create(body.name, body.db_user, body.password, body.charset)
     if not res["ok"]:
         raise HTTPException(400, res["output"])
@@ -504,6 +520,8 @@ async def site_rewrite_preset(site_id: int, preset: str = Body(..., embed=True),
     site = await store.get_site(site_id)
     if not site:
         raise HTTPException(404, "站点不存在")
+    if not nginx_mgr.preset_allowed(site["kind"], preset):
+        raise HTTPException(400, "这个伪静态预设只给 PHP 站用；静态站选「不使用」或「单页应用 SPA」")
     res = nginx_mgr.apply_preset(site["name"], preset)
     if not res.get("ok"):
         raise HTTPException(400, res.get("output") or "伪静态校验失败")
@@ -799,10 +817,13 @@ def _sys_openssl() -> str:
 @router.get("/components")
 async def components_list(user: str = auth):
     """所有组件的「已装 / 官网最新」一览，页面用它显示清单。"""
-    ng = versions.nginx_info()
-    php_local = sorted({p["version"] for p in versions.php_installed()})
-    my = mysql_mgr.info()
-    rd = versions.redis_info()
+    def _installed() -> tuple[dict, list[str], dict, dict]:
+        return (versions.nginx_info(),
+                sorted({p["version"] for p in versions.php_installed()}),
+                mysql_mgr.info(),
+                versions.redis_info())
+
+    ng, php_local, my, rd = await asyncio.to_thread(_installed)
 
     ng_latest = await versions.latest_nginx()
     php_latest = await versions.latest_php()
@@ -1029,7 +1050,7 @@ async def app_delete(file: str, user: str = auth):
 # ================================================================== 设置
 @router.get("/settings")
 async def settings_get(user: str = auth):
-    keys = ("update_manifest_url", "update_channel", "auto_update_check")
+    keys = ("update_manifest_url", "auto_update_check")
     out = {}
     for k in keys:
         out[k] = await store.get_setting(k)
@@ -1153,8 +1174,18 @@ async def system_restart(user: str = auth):
 
 @router.post("/settings")
 async def settings_set(payload: dict[str, str] = Body(...), user: str = auth):
+    # 只收真会被读的键：避免前端传了没人用的设置，看着保存成功其实不生效
+    allow = ("update_manifest_url", "auto_update_check")
+    unknown = [k for k in payload if k not in allow]
+    if unknown:
+        raise HTTPException(400, f"不支持的设置项：{', '.join(unknown)}")
     for key, value in payload.items():
-        await store.set_setting(key, str(value))
+        value = str(value).strip()
+        if key == "auto_update_check" and value not in ("0", "1"):
+            raise HTTPException(400, "auto_update_check 只能是 0 或 1")
+        if key == "update_manifest_url" and value and not value.startswith(("http://", "https://")):
+            raise HTTPException(400, "更新源地址必须是 http(s) 链接")
+        await store.set_setting(key, value)
     await store.audit("settings", str(payload), user)
     return {"ok": True}
 

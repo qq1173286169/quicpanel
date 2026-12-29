@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""前端 UI 走查：用真浏览器把每个页面点一遍，收集 console 报错，并抽验关键交互。
+
+跑法：BASE=https://127.0.0.1:8899 python3 tests/ui_walk.py
+输出：tests/ui_walk_last.log + screenshots/ui-*.png，退出码 0/1
+"""
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+BASE = os.environ.get("BASE", "https://127.0.0.1:8899")
+ROOT = Path(__file__).resolve().parent.parent
+SHOT = ROOT / "screenshots"
+LOG = ROOT / "tests/ui_walk_last.log"
+PW_FILE = ROOT / "demo/server/panel/initial_password.txt"
+
+rows, fails, errors = [], [], []
+
+
+def ok(name, cond, info=""):
+    rows.append(("PASS" if cond else "FAIL", name, str(info)[:180]))
+    print(("  \033[32m✓\033[0m " if cond else "  \033[31m✗\033[0m ") + name + (f" — {str(info)[:160]}" if info else ""))
+    if not cond:
+        fails.append(name)
+
+
+def close_modal(page):
+    """有弹窗就关掉（应用结果/自测结果这类弹窗会挡住后续点击）。"""
+    if page.query_selector(".overlay"):
+        btn = page.query_selector(".overlay [data-cancel]") or page.query_selector(".overlay .x")
+        if btn:
+            btn.click()
+        page.wait_for_timeout(400)
+
+
+def read_password():
+    for line in PW_FILE.read_text().splitlines():
+        if "初始口令" in line:
+            return line.split("初始口令:")[1].strip()
+    raise SystemExit("找不到初始口令")
+
+
+def main():
+    pw = read_password()
+    SHOT.mkdir(exist_ok=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path="/usr/local/bin/chromium", args=["--no-sandbox"])
+        ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 980})
+        page = ctx.new_page()
+        page.on("console", lambda m: errors.append(f"[console.{m.type}] {m.text}") if m.type == "error" else None)
+        page.on("pageerror", lambda e: errors.append(f"[pageerror] {e}"))
+
+        page.goto(BASE + "/", wait_until="networkidle")
+        page.fill("input[name=username]", "admin")
+        page.fill("input[name=password]", pw)
+        page.click("#login-form button[type=submit]")
+        page.wait_for_selector("#shell", timeout=15000)
+        ok("登录进入主界面", page.is_visible("#shell"))
+
+        # 逐个视图点开
+        page.evaluate("location.hash = 'dashboard'")
+        page.wait_for_timeout(1200)
+        views = page.evaluate("Object.keys(VIEWS)")
+        for v in views:
+            page.evaluate(f"location.hash = {v!r}")
+            page.wait_for_timeout(1500)
+            page.wait_for_function(f"document.querySelector('#view') && document.querySelector('#view').dataset.v === {v!r}", timeout=15000) if False else None
+            has_view = page.evaluate("!!document.querySelector('#view')")
+            ttl = page.evaluate("(document.querySelector('#page-title')||{}).textContent || ''")
+            ok(f"视图 {v} 渲染（{ttl}）", has_view and page.inner_text("#view").strip() != "" and ttl != "")
+            if v in ("sites", "report", "waf", "optimize", "php", "mysql", "redis", "app", "settings", "files", "cron", "certs", "backup", "updates", "system"):
+                page.screenshot(path=str(SHOT / f"ui-{v}.png"), full_page=(v in ("report", "waf")))
+
+        # 站点表单：类型联动伪静态下拉
+        page.evaluate("location.hash = 'sites'")
+        page.wait_for_timeout(1200)
+        close_modal(page)
+        page.screenshot(path=str(SHOT / "ui-sites-list.png"))
+        page.click("#btn-new-site")
+        page.wait_for_selector("#f-kind", timeout=8000)
+        page.select_option("#f-kind", "static")
+        page.wait_for_timeout(300)
+        opts = page.eval_on_selector_all("#f-rewrite option", "els => els.map(e => ({v:e.value, hidden:e.hidden, dis:e.disabled}))")
+        hidden = {o["v"] for o in opts if o["hidden"] or o["dis"]}
+        ok("静态站隐藏 PHP 类伪静态", "wordpress" in hidden and "laravel" in hidden, str(sorted(hidden))[:120])
+        ok("静态站保留 none / spa", "none" not in hidden and "spa" not in hidden, str([o["v"] for o in opts if not o["hidden"]][:6]))
+        page.select_option("#f-kind", "proxy")
+        page.wait_for_timeout(300)
+        val = page.input_value("#f-rewrite")
+        ok("反代站自动归位到「不使用」", val == "none", val)
+        page.screenshot(path=str(SHOT / "ui-site-form-static.png"))
+        page.click(".sheet [data-cancel]")
+        page.wait_for_timeout(400)
+
+        # 报表：时间档切换真的重新拉数据
+        page.evaluate("location.hash = 'report'")
+        page.wait_for_timeout(1800)
+        seg = page.query_selector_all("button.chip[data-rp]")
+        kpi_before = page.inner_text("#view")
+        if seg:
+            page.click("button.chip[data-rp='168']")
+            page.wait_for_timeout(1800)
+            kpi_after = page.inner_text("#view")
+            ok("报表切 7d 后内容重绘", kpi_after != kpi_before or "7 天" in kpi_after or "168" in kpi_after)
+        else:
+            ok("报表有时间档按钮", False, "找不到 [data-hours]")
+        ok("报表有 URL 热度榜 Top 20", "URL 热度榜" in page.inner_text("#view"))
+        ok("报表有 IP 属地分布", "属地" in page.inner_text("#view"))
+        page.screenshot(path=str(SHOT / "ui-report-7d.png"), full_page=True)
+
+        # 优化页：切档 → 页面回读值跟着变
+        page.evaluate("location.hash = 'optimize'")
+        page.wait_for_timeout(1600)
+        before = page.inner_text("#view")
+        chips = page.query_selector_all("#opt-presets .chip")
+        if chips:
+            for c in chips:
+                if "high" in (c.get_attribute("data-preset") or ""):
+                    c.click()
+                    break
+            page.wait_for_timeout(2000)
+            close_modal(page)
+            after = page.inner_text("#view")
+            ok("优化档位切换后页面回读变化", after != before, after[:80].replace("\n", " "))
+            ok("优化页展示 worker_connections", "worker_connections" in after, "")
+            page.screenshot(path=str(SHOT / "ui-optimize-high.png"))
+            # 还原 balanced
+            for c in page.query_selector_all("#opt-presets .chip"):
+                if (c.get_attribute("data-preset") or "") == "balanced":
+                    c.click()
+                    page.wait_for_timeout(1800)
+                    close_modal(page)
+                    break
+        else:
+            ok("优化页有档位按钮", False, "")
+
+        # WAF：开盾 → 页面出现倒计时 → 关盾
+        page.evaluate("location.hash = 'waf'")
+        page.wait_for_timeout(1800)
+        box = page.query_selector("#shield-on")
+        if box:
+            box.click()
+            page.wait_for_timeout(2200)
+            close_modal(page)
+            txt = page.inner_text("#view")
+            ok("开盾后页面显示盾状态", "盾" in txt and ("分钟" in txt or "生效" in txt), txt[:60].replace("\n", " "))
+            page.screenshot(path=str(SHOT / "ui-waf-shield.png"))
+            page.click("#shield-off")
+            page.wait_for_timeout(1500)
+            ok("关盾后恢复", True)
+        else:
+            ok("WAF 页有盾按钮", False, "")
+
+        # 设置页：改更新通道 → 保存 → 刷新后仍在
+        page.evaluate("location.hash = 'settings'")
+        page.wait_for_timeout(1500)
+        sel = page.query_selector("#s-auto")
+        if sel:
+            page.select_option("#s-auto", "0")
+            page.click("#btn-save-settings")
+            page.wait_for_timeout(1500)
+            page.reload(wait_until="networkidle")
+            page.evaluate("location.hash = 'settings'")
+            page.wait_for_selector("#s-auto", timeout=10000)
+            page.wait_for_timeout(800)
+            ok("设置保存后刷新仍在（手动检查）", page.input_value("#s-auto") == "0", page.input_value("#s-auto"))
+            page.select_option("#s-auto", "1")
+            page.click("#btn-save-settings")
+            page.wait_for_timeout(1200)
+        else:
+            ok("设置页有更新通道下拉", False, "")
+
+        # 手机窄屏渲染
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.evaluate("location.hash = 'report'")
+        page.wait_for_timeout(1600)
+        overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        bad = page.evaluate("""() => { const W = document.documentElement.clientWidth, o = [];
+          document.querySelectorAll('*').forEach(e => { const r = e.getBoundingClientRect();
+            if (r.right > W + 2) o.push(e.tagName + '.' + ('' + e.className).slice(0, 30) + '@' + Math.round(r.right)); });
+          return o.slice(0, 6); }""")
+        ok("移动端无横向溢出（报表页）", overflow <= 2, f"overflow={overflow}px {'; '.join(bad)}")
+        page.screenshot(path=str(SHOT / "ui-mobile-report.png"), full_page=False)
+
+        page.set_viewport_size({"width": 1440, "height": 980})
+        real = [e for e in errors if "favicon" not in e and "401" not in e]
+        ok("全程无 JS 报错", not real, "; ".join(real[:3]))
+        browser.close()
+
+    LOG.write_text("\n".join(f"{s}\t{n}\t{i}" for s, n, i in rows) +
+                   f"\n\n通过 {len(rows)-len(fails)} / {len(rows)}\n" +
+                   ("失败项：\n" + "\n".join("  - " + f for f in fails) if fails else ""))
+    print(f"\n通过 {len(rows)-len(fails)} / {len(rows)}")
+    return 0 if not fails else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

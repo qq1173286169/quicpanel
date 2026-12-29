@@ -101,7 +101,7 @@ const NAV = [
 ];
 
 /* ------------------------------------------------------------------ 弹层 */
-function openModal({ title, body, okText = '确定', cancelText = '取消', wide = false, onOk, hideFoot = false }) {
+function openModal({ title, body, okText = '确定', cancelText = '取消', wide = false, onOk, onShow, hideFoot = false }) {
   const root = $('#modal-root');
   root.innerHTML = `
     <div class="overlay">
@@ -116,6 +116,7 @@ function openModal({ title, body, okText = '确定', cancelText = '取消', wide
     </div>`;
   const close = () => { root.innerHTML = ''; };
   const sheet = $('.sheet', root);
+  if (onShow) { try { onShow(sheet); } catch (e) { console.error(e); } }
   $('.x', sheet).onclick = close;
   $$('[data-cancel]', sheet).forEach(b => b.onclick = close);
   $$('[data-ok]', sheet).forEach(b => b.onclick = async () => {
@@ -317,11 +318,18 @@ async function route() {
   $('#page-sub').textContent = sub;
   renderNav();
   $('#sidebar').classList.remove('open');
-  $('#view').innerHTML = '<div class="empty"><span class="spin"></span> 加载中…</div>';
+  // 换一个全新的 #view 节点：上一个页面还没回来的请求即使晚到，也只是写进
+  // 已经脱离文档的旧节点，不会把当前页覆盖掉（快速点导航时最常见的错页/一直转圈）
+  const old = $('#view');
+  const fresh = document.createElement('div');
+  fresh.id = 'view';
+  fresh.className = old ? old.className : '';
+  fresh.innerHTML = '<div class="empty"><span class="spin"></span> 加载中…</div>';
+  if (old) old.replaceWith(fresh); else document.querySelector('#main-inner, .main').appendChild(fresh);
   try {
     await VIEWS[state.view]();
   } catch (e) {
-    if (token === state.rt) $('#view').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`;
+    if (token === state.rt) fresh.innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`;
   }
 }
 window.addEventListener('hashchange', route);
@@ -508,7 +516,8 @@ function siteForm(site, meta) {
         <input type="text" id="f-proxy" value="${esc(site?.proxy_pass || '')}" placeholder="http://127.0.0.1:3000"></div>
       <div class="field"><label>伪静态</label>
         <select id="f-rewrite">${rwPresets.map(r =>
-          `<option value="${r.key}" ${site?.rewrite === r.key ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}</select></div>
+          `<option value="${r.key}" data-kind="${esc((r.kinds || ['php']).join(','))}" ${site?.rewrite === r.key ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}</select>
+        <div class="stat-foot" style="margin-top:4px" id="f-rewrite-note">伪静态会接管 location /，按站点类型自动过滤不相容的预设</div></div>
     </div>
     <div class="card tight" style="margin-top:4px">
       <div class="grid g3" style="gap:12px">
@@ -521,9 +530,32 @@ function siteForm(site, meta) {
       </div>
     </div>`;
 
+  const syncRewrite = sheet => {
+    const kind = $('#f-kind', sheet).value;
+    let firstOk = null, curOk = false;
+    $$('#f-rewrite option', sheet).forEach(o => {
+      const kinds = (o.dataset.kind || 'php').split(',');
+      const on = kinds.includes(kind);
+      o.hidden = !on; o.disabled = !on;
+      if (on && !firstOk) firstOk = o;
+      if (on && o.selected) curOk = true;
+    });
+    if (!curOk && firstOk) firstOk.selected = true;
+    const sel = $('#f-rewrite', sheet);
+    $('#f-rewrite-note', sheet).textContent = kind === 'php'
+      ? 'PHP 站可选全部预设；带 location / 的预设会自动接管站点根路由'
+      : (kind === 'static' ? '静态站只能选「不使用 / 单页应用 SPA」（其他预设要 PHP 解释器）'
+                          : '反代站的请求全给后端，伪静态只能用「不使用」');
+    if (kind === 'proxy') { sel.value = 'none'; }
+  };
+
   openModal({
     title: isNew ? '新建站点' : `站点设置 · ${site.name}`,
     body, okText: isNew ? '创建' : '保存', wide: true,
+    onShow: sheet => {
+      $('#f-kind', sheet).onchange = () => syncRewrite(sheet);
+      syncRewrite(sheet);
+    },
     onOk: async sheet => {
       const payload = {
         domains: $('#f-domains', sheet).value.trim(),
@@ -536,6 +568,10 @@ function siteForm(site, meta) {
         force_https: $('#f-force', sheet).checked,
       };
       if (payload.http3 && !payload.ssl) { toast('开 HTTP/3 需要先开 SSL', 'err'); return false; }
+      if (payload.kind !== 'php' && ['wordpress', 'laravel', 'thinkphp', 'nextcloud', 'discuz', 'dedecms', 'typecho'].includes(payload.rewrite)) {
+        toast('这个伪静态预设只给 PHP 站用，换个预设', 'err'); return false;
+      }
+      if (payload.kind === 'proxy' && payload.rewrite !== 'none') { toast('反代站只能用「不使用」伪静态', 'err'); return false; }
       if (isNew) {
         payload.name = $('#f-name', sheet).value.trim();
         if (!payload.name) { toast('站点名不能为空', 'err'); return false; }

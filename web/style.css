@@ -97,6 +97,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .sidebar.open { left: 0; }
   .view { padding: 16px; }
   .g4, .g3, .g2 { grid-template-columns: 1fr; }
+
+  /* 顶栏：窄屏收起副标题和用户名，避免把整页撑出横向滚动 */
+  .topbar { gap: 8px; padding: 0 12px; overflow: hidden; }
+  .topbar .sub { display: none; }
+  .topbar h1 { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-right { gap: 6px; flex-shrink: 1; min-width: 0; }
+  .top-right #top-user { display: none; }
+  .hdr-report { margin-right: 6px; padding: 5px 9px; }
+  .hdr-report span { display: none; }
+
+  /* 表格：自己的容器里横向滚，不把整页顶宽 */
+  table.table { display: block; width: 100%; overflow-x: auto; white-space: nowrap; }
+  table.table thead, table.table tbody { display: table; width: 100%; }
+  .card { padding: 14px; }
+  .card-head { flex-wrap: wrap; gap: 8px; }
+  .rp-bar-row { grid-template-columns: 72px minmax(0, 1fr) 56px; gap: 8px; }
 }
 
 .card {
@@ -322,8 +338,11 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
 .rp-kpi .k .d.up { color: var(--accent); }
 .rp-kpi .k .d.down { color: var(--danger); }
 .rp-chart { width: 100%; height: 190px; display: block; }
-.rp-bars { display: grid; gap: 9px; }
-.rp-bar-row { display: grid; grid-template-columns: 96px 1fr 66px; gap: 10px; align-items: center; font-size: 12.5px; }
+.rp-bars { display: grid; gap: 9px; min-width: 0; }
+.rp-bar-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 66px; gap: 10px;
+  align-items: center; font-size: 12.5px; min-width: 0; }
+.rp-bar-row > * { min-width: 0; }
+.rp-bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-bar-track { height: 9px; border-radius: 6px; background: rgba(255, 255, 255, .06); overflow: hidden; }
 .rp-bar-fill { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #22b47a, #48e0a0); }
 .rp-bar-val { text-align: right; font-family: var(--mono); color: var(--muted); }

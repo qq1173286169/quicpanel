@@ -85,6 +85,41 @@ location / {
 # 兼容旧引用
 REWRITES = {k: v["rules"] for k, v in REWRITE_PRESETS.items()}
 
+# 伪静态预设本身会写一个 location /，站点 body 里也有一个 —— 同时出现 nginx 会报
+# duplicate location "/"（编译不过、reload 失败）。所以按站点类型限制可用预设，
+# 渲染时再做一层兜底：真撞上就丢掉 body 自带的 location /，让伪静态接管。
+PRESET_KINDS: dict[str, tuple[str, ...]] = {
+    "none": ("php", "static", "proxy"),
+    "spa": ("php", "static"),
+    "wordpress": ("php",), "laravel": ("php",), "thinkphp": ("php",),
+    "nextcloud": ("php",), "discuz": ("php",), "dedecms": ("php",), "typecho": ("php",),
+}
+ROOT_LOC_PRESETS = {"wordpress", "laravel", "thinkphp", "nextcloud", "spa"}
+
+
+def preset_kinds(preset: str) -> tuple[str, ...]:
+    return PRESET_KINDS.get(preset, ("php",))
+
+
+def preset_allowed(kind: str, preset: str) -> bool:
+    return (kind or "php") in preset_kinds(preset)
+
+
+def _strip_root_loc(body: str) -> str:
+    """把 body 里顶层 `location / { ... }` 整段去掉（缩进 4 空格，嵌套按花括号配对）。"""
+    lines = body.splitlines()
+    out, skip, depth = [], False, 0
+    for ln in lines:
+        if not skip and ln.strip() == "location / {":
+            skip, depth = True, 0
+        if skip:
+            depth += ln.count("{") - ln.count("}")
+            if depth <= 0 and "}" in ln:
+                skip = False
+            continue
+        out.append(ln)
+    return "\n".join(out)
+
 # ------------------------------------------------------------------ 统计探针
 _STAT_CACHE: dict = {"ts": 0.0, "cfg": {}}
 
@@ -298,6 +333,29 @@ def _include_ok() -> bool:
     return bool(re.search(r"include\s+.*conf\.d/\*\.conf", text))
 
 
+def set_worker_connections(n: int) -> dict:
+    """把优化页调的 worker_connections 真正写进 nginx.conf 的 events 块。
+
+    这是「设置到底有没有生效」里最容易漏的一处：参数在库里改了、nginx 也 reload 了，
+    但如果只写 conf.d 片段，events{} 里的老值并不会变，面板看着改了、实际没改。
+    """
+    n = int(n)
+    conf = NGINX_CONF / "nginx.conf"
+    if not conf.exists():
+        return {"ok": False, "skipped": True, "detail": "nginx.conf 不存在，跳过 events 调整"}
+    text = conf.read_text(errors="replace")
+    if re.search(r"worker_connections\s+\d+\s*;", text):
+        new = re.sub(r"(worker_connections\s+)\d+(\s*;)", rf"\g<1>{n}\g<2>", text, count=1)
+    elif re.search(r"events\s*\{", text):
+        new = re.sub(r"(events\s*\{)", rf"\1\n    worker_connections {n};", text, count=1)
+    else:
+        return {"ok": False, "skipped": True, "detail": "nginx.conf 里没有 events 块"}
+    if new != text:
+        shutil.copy2(conf, conf.with_suffix(".conf.qpbak"))
+        write_file(conf, new)
+    return {"ok": True, "detail": f"events.worker_connections = {n}"}
+
+
 def ensure_global() -> None:
     """全局片段由 optimize 模块按面板参数渲染，这里只兜底。"""
     try:
@@ -402,6 +460,11 @@ def render(site: dict, quic_owner: bool = False) -> str:
                   if site.get("force_https")
                   else f"    # 伪静态（独立文件，可在面板里编辑）\n    include {rw_path};")
 
+    rw_file = rewrite_path(site["name"])
+    rw_text = rw_file.read_text(errors="replace") if rw_file.exists() else ""
+    if (site.get("kind") or "php") != "php" and "location / {" in rw_text:
+        pass  # 下面 body 生成完再统一处理
+
     stat_on = stat_enabled(site)
     body = {"php": _php_body, "proxy": _proxy_body, "static": _static_body}.get(
         site.get("kind") or "php", _php_body)(site, stat_on)
@@ -409,6 +472,8 @@ def render(site: dict, quic_owner: bool = False) -> str:
     # 不会渲染自定义错误页（内部跳转会再次进入 if 判定），实测只有 location 层才稳。
     chain = str(NGINX_CONF / "conf.d" / "waf" / f"chain-{slug(site['name'])}.conf")
     chain_inc = f"include {chain};"
+    if (site.get("kind") or "php") != "php" and "location / {" in rw_text and "location / {" in body:
+        body = _strip_root_loc(body)
     body = body.replace("@@WAF_CHAIN@@", chain_inc)
 
 

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import aiosqlite
+import asyncio
 import httpx
 
 from .core import DB_FILE, WWWLOGS
@@ -182,7 +183,7 @@ def _private(ip: str) -> bool:
 async def _q_ipapi(ips: list[str]) -> dict[str, dict]:
     out: dict[str, dict] = {}
     url = "http://ip-api.com/batch?lang=zh-CN&fields=status,country,regionName,city,isp,query"
-    async with httpx.AsyncClient(timeout=8) as cli:
+    async with httpx.AsyncClient(timeout=4) as cli:
         for i in range(0, len(ips), 100):
             batch = ips[i:i + 100]
             res = await cli.post(url, json=batch)
@@ -201,7 +202,7 @@ async def _q_ipapi(ips: list[str]) -> dict[str, dict]:
 
 async def _q_ipsb(ips: list[str]) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    async with httpx.AsyncClient(timeout=6) as cli:
+    async with httpx.AsyncClient(timeout=3) as cli:
         for ip in ips[:60]:
             try:
                 res = await cli.get(f"https://api.ip.sb/geoip/{ip}")
@@ -286,13 +287,14 @@ async def resolve(ips: list[str], cfg: dict | None = None) -> tuple[dict[str, di
         return out, stats
     look = miss[:MAX_GEO_LOOKUP]
     try:
+        # 总预算 4 秒：接不通（被墙 / 没网 / 限流）也要立刻出报表，剩下的下次再补
         if cfg.get("provider") == "ip-sb":
-            got = await _q_ipsb(look)
+            got = await asyncio.wait_for(_q_ipsb(look), timeout=5.0)
         elif cfg.get("provider") == "custom":
-            got = await _q_custom(look, cfg.get("custom_url") or "")
+            got = await asyncio.wait_for(_q_custom(look, cfg.get("custom_url") or ""), timeout=5.0)
         else:
-            got = await _q_ipapi(look)
-    except Exception:  # noqa: BLE001  第三方挂了不能让报表挂
+            got = await asyncio.wait_for(_q_ipapi(look), timeout=5.0)
+    except Exception:  # noqa: BLE001  第三方挂了 / 超时都不能让报表挂
         got = {}
     rows = []
     for ip, info in got.items():

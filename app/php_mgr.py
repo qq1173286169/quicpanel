@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from . import core, nginx_mgr, tasks, versions
-from .core import PHP_PREFIX, SERVER, sh, write_file
+from .core import PANEL_DIR, PHP_PREFIX, SERVER, sh, write_file
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 WWW_USER = "www"
@@ -170,13 +170,21 @@ EXT_CATALOG = {
 }
 
 
-def ext_latest(name: str) -> dict:
+_CAT_CACHE = PANEL_DIR / "ext_catalog.json"
+_CAT_TTL = 12 * 3600          # 12 小时内复用，别每次打开 PHP 页都去问 PECL
+
+
+def ext_latest(name: str, client=None, budget: float = 3.0) -> dict:
     """查 PECL 官方最新稳定版；拿不到就返回空版本，前端显示"未知"。"""
     import httpx
     try:
-        with httpx.Client(timeout=8, follow_redirects=True) as client:
-            ver = client.get(f"https://pecl.php.net/rest/r/{name}/latest.txt").text.strip()
-            st = client.get(f"https://pecl.php.net/rest/r/{name}/stable.txt").text.strip()
+        cli = client or httpx.Client(timeout=budget, follow_redirects=True)
+        try:
+            ver = cli.get(f"https://pecl.php.net/rest/r/{name}/latest.txt").text.strip()
+            st = cli.get(f"https://pecl.php.net/rest/r/{name}/stable.txt").text.strip()
+        finally:
+            if client is None:
+                cli.close()
         # stable 通道优先：避免把 RC 版当"最新版"装到生产
         return {"name": name, "latest": (st or ver) or None, "raw_latest": ver or None,
                 "stable": st or None, "source": "pecl.php.net"}
@@ -184,11 +192,43 @@ def ext_latest(name: str) -> dict:
         return {"name": name, "latest": None, "stable": None, "source": "offline"}
 
 
-def ext_catalog(version: str) -> list[dict]:
+def ext_catalog(version: str, force: bool = False) -> list[dict]:
+    """扩展目录 + PECL 最新版。带 12 小时缓存和总预算，离线也不会把面板拖住。"""
+    import json
+    import time as _t
+    cached = {}
+    if not force and _CAT_CACHE.exists():
+        try:
+            blob = json.loads(_CAT_CACHE.read_text())
+            if _t.time() - blob.get("ts", 0) < _CAT_TTL:
+                cached = blob.get("versions") or {}
+        except Exception:  # noqa: BLE001
+            cached = {}
+
     installed = set(extensions(version))
     out = []
+    import httpx
+    deadline = _t.time() + 6.0        # 整轮最多 6 秒，超了剩下的先按"未知"展示
+    pending = [n for n in EXT_CATALOG if n not in cached]
+    if pending:
+        try:
+            with httpx.Client(timeout=2.5, follow_redirects=True) as cli:
+                for name in pending:
+                    if _t.time() > deadline:
+                        break
+                    info = ext_latest(name, client=cli, budget=2.5)
+                    cached[name] = {"latest": info.get("latest"), "stable": info.get("stable"),
+                                    "source": info.get("source")}
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            _CAT_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            _CAT_CACHE.write_text(json.dumps({"ts": _t.time(), "versions": cached}, ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            pass
+
     for name, (title, desc) in EXT_CATALOG.items():
-        info = ext_latest(name)
+        info = cached.get(name) or {"latest": None, "stable": None, "source": "offline"}
         out.append({"name": name, "title": title, "desc": desc,
                     "installed": name in installed or name.lower() in {i.lower() for i in installed},
                     "latest": info.get("latest"), "stable": info.get("stable"),

@@ -80,6 +80,18 @@ app = FastAPI(title="QuicPanel", version=__version__, docs_url=None, redoc_url=N
 
 
 @app.middleware("http")
+async def slow_log(request: Request, call_next):
+    """请求耗时埋点：超过 2 秒就在日志里点名，避免"面板突然转圈"无从查起。"""
+    t0 = time.time()
+    resp = await call_next(request)
+    cost = time.time() - t0
+    if cost > 2 and request.url.path.startswith("/api/"):
+        logging.getLogger("quicpanel").warning("慢请求 %s %s %.1fs", request.method, request.url.path, cost)
+    resp.headers["X-QP-Cost"] = f"{cost:.3f}"
+    return resp
+
+
+@app.middleware("http")
 async def entry_guard(request: Request, call_next):
     """安全入口：设了 entry 之后，只有 /<entry> 能打开面板，其余路径一律 404。
 

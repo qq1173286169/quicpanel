@@ -230,6 +230,10 @@ async def apply(v: dict | None = None) -> dict:
     # ---- Nginx ----
     try:
         write_file(nginx_mgr.GLOBAL_CONF, render_nginx_global(v))
+        ev = nginx_mgr.set_worker_connections(int(str(v.get("worker_connections") or 8192)))
+        results.append({"target": "nginx events",
+                        "ok": bool(ev.get("ok")) or bool(ev.get("skipped")),
+                        "detail": ev.get("detail", "")})
         test = sh(["nginx", "-t"], timeout=30)
         if test.ok:
             sh(["systemctl", "reload", "nginx"], timeout=30)
