@@ -6,8 +6,10 @@
 # 方式 1：在任意一台能上网的机器上生成（自动下官方原版包 + 生成清单 + 打整包）
 bash scripts/offline_pack.sh            # 产物在 ./qp-offline/
 
-# 方式 2：直接下载现成的离线包（约 950MB）
-#   https://github.com/qq1173286169/quicpanel/releases/tag/v1.9.1-offline
+# 方式 2：直接下载现成的离线包（约 950MB，两条线路任选）
+#   GitHub：https://github.com/qq1173286169/quicpanel/releases/tag/v1.9.1-offline
+#   国内直链（快）：https://pan.qzyun.net/f/jayb6tP/quicpanel-offline-1.9.1.tar.gz
+#   sha256：c199cdfeb430890ff7a50fe118e2c08b02925e3ca8d90793ddeee41b5b4b01be
 
 # 到目标机器上
 mkdir -p /www/qp-offline
