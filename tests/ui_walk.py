@@ -151,6 +151,13 @@ def main():
         ok("点「随机生成」会换一个密码", page.input_value("#rp-pwd") != sug or len(sug) == 24)
         close_modal(page)
 
+        # 更新页：离线安装包卡
+        page.evaluate("location.hash = 'updates'")
+        page.wait_for_selector(".offline-slot", timeout=15000)
+        page.wait_for_timeout(500)
+        off_txt = page.inner_text(".offline-slot")
+        ok("更新页有离线安装包卡", "离线安装包" in off_txt and "就绪" in off_txt, off_txt[:60].replace("\n", " "))
+
         # 报表：时间档切换真的重新拉数据
         page.evaluate("location.hash = 'report'")
         page.wait_for_timeout(1800)

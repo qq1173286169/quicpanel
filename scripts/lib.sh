@@ -39,12 +39,22 @@ pkg_install() {
     esac
 }
 
+# 离线包目录：放的是「和官网同名的安装包」，命中就直接用，不再走公网。
+# 默认 /www/qp-offline（面板「更新」页能看到状态），可用 QP_SRC_CACHE 覆盖。
+OFFLINE_DIR="${QP_SRC_CACHE:-/www/qp-offline}"
+
 # fetch <url> <dest>
 fetch() {
-    local url="$1" dest="$2"
+    local url="$1" dest="$2" name
+    name="$(basename "$url")"
+    if [ -n "$OFFLINE_DIR" ] && [ -f "$OFFLINE_DIR/$name" ] && [ -s "$OFFLINE_DIR/$name" ]; then
+        say "命中离线包 $name（跳过公网下载）"
+        cp -f "$OFFLINE_DIR/$name" "$dest"
+        return 0
+    fi
     say "下载 $url"
     curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 -o "$dest" "$url" \
-        || die "下载失败：$url"
+        || die "下载失败：$url（可以预先执行 scripts/offline_pack.sh 生成离线包，安装时自动走本地）"
 }
 
 # verify_sha256 <file> <expected>

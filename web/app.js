@@ -1541,6 +1541,34 @@ async function mountConfig(comp) {
   await configCard(comp, host);
 }
 
+async function mountOfflineCard(off) {
+  const host = document.createElement('div');
+  host.className = 'offline-slot';
+  host.style.marginTop = '14px';
+  $('#view').appendChild(host);
+  const okBadge = off.present && off.ready === off.files ? badge('全部就绪', 'ok')
+    : off.present ? badge(`缺 ${off.files - off.ready} 个`, 'warn') : badge('未启用', 'blue');
+  host.innerHTML = `<div class="card">
+    <div class="card-head"><div class="card-title">离线安装包</div>
+      <div class="card-actions">${okBadge}</div></div>
+    ${off.present ? `
+      <div class="kv">
+        <div><b>目录</b><span class="mono">${esc(off.dir)}</span></div>
+        <div><b>包数</b><span>${off.ready} / ${off.files} 就绪 · ${esc(off.total_human || '')}</span></div>
+        <div><b>生成时间</b><span>${esc(off.generated_at || '')}</span></div>
+      </div>
+      <div class="chip-row" style="margin-top:10px">
+        ${(off.packages || []).map(x => `<div class="chip ${x.exists && x.actual_bytes === x.bytes ? 'on' : ''}"
+           title="${esc(x.file)}">${esc(x.component)} ${esc((x.version || '').replace(/^[a-z0-9-]*?-/i, ''))}</div>`).join('')}
+      </div>
+      <div class="stat-foot" style="margin-top:8px">装组件时自动命中本地包，不再走公网；包名要和官网一致。</div>`
+    : `<div class="muted" style="font-size:12.5px;line-height:1.8">${esc(off.hint || '')}</div>
+       <div class="stat-foot" style="margin-top:6px">
+         在服务器上执行 <span class="mono">bash scripts/offline_pack.sh</span> 会自动下载官方原版包并生成清单；
+         也可直接下载 Release 里的离线包解压到 <span class="mono">${esc(off.dir)}</span>。</div>`}
+  </div>`;
+}
+
 async function configCard(comp, host) {
   if (!host) return;
   const meta = CFG_META[comp] || { title: '配置文件', sub: '' };
@@ -1628,8 +1656,9 @@ async function configCard(comp, host) {
 
 /* ------------------------------------------------------------------ 更新 */
 VIEWS.updates = async (force = false) => {
-  const [d, comp] = await Promise.all([api('/updates' + (force ? '?force=true' : '')),
-                                       api('/components').catch(() => ({ items: [] }))]);
+  const [d, comp, off] = await Promise.all([api('/updates' + (force ? '?force=true' : '')),
+                                       api('/components').catch(() => ({ items: [] })),
+                                       api('/offline').catch(() => ({ present: false }))]);
   $('#view').innerHTML = `
     <div class="grid g2">
       <div class="card">
@@ -1711,6 +1740,7 @@ VIEWS.updates = async (force = false) => {
       kind: b.dataset.comp, version: b.dataset.ver } });
     watchTask(r.task_id, `升级 ${b.dataset.comp}`, route);
   });
+  await mountOfflineCard(off);
 };
 
 /* ------------------------------------------------------------------ 设置 */

@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.9.2 — 2026-12-29
+
+- **离线安装包**：`scripts/lib.sh` 的 `fetch()` 现在先看 `/www/qp-offline`（`QP_SRC_CACHE` 可覆盖），命中本地同名包就跳过公网下载；Redis 安装脚本同样支持。
+- 新增 `scripts/offline_pack.sh`：按官方源 + 国内镜像下载 Nginx / OpenSSL / PCRE2 / zlib / PHP / Redis / MySQL（**MySQL 用官方完整二进制包，不用 minimal**），生成 `manifest.json`（版本/大小/sha256）并打成一个 tar.gz。
+- 面板「更新」页新增「离线安装包」卡：目录、就绪包数/总数、每个组件是否齐全、生成时间。
+- 新增 `GET /api/offline`。
+- 本次实测离线包：7 个安装包合计 949.6MB，逐个通过 gzip -t / xz -t 完整性校验。
+
 ## 1.9.1 — 2026-12-29
 
 - **Redis 改密码升级为面板弹窗**：不再用浏览器原生 prompt，弹窗自带 24 位随机密码、「随机生成」按钮、位数校验（≥ 8 位）。

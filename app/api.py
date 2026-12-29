@@ -958,6 +958,28 @@ async def redis_install(payload: dict = Body(default={}), user: str = auth):
     return {"ok": True, "task_id": task_id, "version": version}
 
 
+# ------------------------------------------------------------ 离线安装包
+@router.get("/offline")
+async def offline_state(user: str = auth):
+    d = Path(os.environ.get("QP_SRC_CACHE") or (core.BASE / "qp-offline"))
+    man = d / "manifest.json"
+    if not man.exists():
+        return {"present": False, "dir": str(d),
+                "hint": "把离线包解压到这里（或设 QP_SRC_CACHE 指向它），装组件时就不走公网；生成：bash scripts/offline_pack.sh"}
+    try:
+        data = json.loads(man.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return {"present": False, "dir": str(d), "hint": f"清单读不出来：{exc}"}
+    pkgs = []
+    for x in data.get("packages", []):
+        f = d / "pool" / x.get("file", "")
+        pkgs.append({**x, "exists": f.exists(), "actual_bytes": f.stat().st_size if f.exists() else 0})
+    ready = sum(1 for x in pkgs if x["exists"] and x["actual_bytes"] == x.get("bytes"))
+    return {"present": True, "dir": str(d), "files": len(pkgs), "ready": ready,
+            "total_human": data.get("total_human", ""), "generated_at": data.get("generated_at", ""),
+            "usage": data.get("usage", ""), "packages": pkgs}
+
+
 # ------------------------------------------------------------ 配置文件中心
 @router.get("/configs")
 async def configs_list(comp: str = Query("nginx"), user: str = auth):

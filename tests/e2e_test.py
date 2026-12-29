@@ -481,6 +481,18 @@ def main():
     check("已还原原密码",
           (not old_pwd) or f"requirepass {old_pwd}" in read(DEMO / "server/redis/conf/redis.conf"))
 
+    section("离线安装包：清单与文件就位检测")
+    r = c.get("/api/offline")
+    off = r.json()
+    check("能读到离线包清单", r.status_code == 200 and off.get("present") is True, r.text[:160])
+    check("清单里有包并逐个给出是否存在", bool(off.get("packages")) and all("exists" in x for x in off["packages"]),
+          str(off.get("ready")) + "/" + str(off.get("files")))
+    check("就绪数与文件实际存在一致",
+          off.get("ready") == sum(1 for x in off["packages"] if x["exists"] and x["actual_bytes"] == x["bytes"]),
+          f"{off.get('ready')}/{off.get('files')}")
+    r = c.get("/api/config?comp=nginx&file=nginx.conf")
+    check("现有接口不受离线包影响", r.status_code == 200)
+
     section("清理测试数据")
     for d in c.get("/api/mysql").json()["databases"]:
         if d["name"].startswith("qp_t") or d["name"] == "qp_test_db":

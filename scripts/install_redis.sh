@@ -45,8 +45,13 @@ say "选用 ${best}（${best_t}s）"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 progress 15 "下载 Redis ${VER}"
-( cd "$WORK" && curl -fL --retry 3 --connect-timeout 10 -o "redis-${VER}.tar.gz" \
-    "${best}/redis-${VER}.tar.gz" ) || die "下载失败"
+if [ -s "${OFFLINE_DIR:-/www/qp-offline}/redis-${VER}.tar.gz" ]; then
+    say "命中离线包 redis-${VER}.tar.gz（跳过公网下载）"
+    cp -f "${OFFLINE_DIR:-/www/qp-offline}/redis-${VER}.tar.gz" "$WORK/"
+else
+    ( cd "$WORK" && curl -fL --retry 3 --connect-timeout 10 -o "redis-${VER}.tar.gz" \
+        "${best}/redis-${VER}.tar.gz" ) || die "下载失败"
+fi
 tar -xzf "$WORK/redis-${VER}.tar.gz" -C "$WORK"
 [ -d "$WORK/redis-${VER}" ] || die "解压后找不到 redis-${VER} 目录"
 

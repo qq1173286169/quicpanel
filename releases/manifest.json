@@ -2,13 +2,13 @@
   "channel": "stable",
   "published": "2026-12-29",
   "panel": {
-    "version": "1.9.1",
+    "version": "1.9.2",
     "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.7.1/quicpanel-1.7.1.tar.gz",
-    "sha256": "40f6d1f2a24a0956e67e0db7a1601e970afb79af14710d77ff16befb1f38f919",
+    "sha256": "ed0e42bdca82dd69c0a32847d7ed1e7e5ec67230b20aa27c67dabc854bc62a08",
     "notes": [
-      "Redis 改密码改成面板化的弹窗：自带 24 位随机密码、可一键再生成，保存后写入 requirepass 并重启，弹窗里明确提示会断连 1–3 秒",
-      "改完展示新口令并可一键复制，方便同步到应用连接配置",
-      "新增 GET /api/redis/password/suggest 用于生成随机密码"
+      "新增离线安装包机制：fetch() 优先命中 /www/qp-offline（可用 QP_SRC_CACHE 改），Nginx/OpenSSL/PCRE2/zlib/PHP/Redis/MySQL 安装不再走公网",
+      "新增 scripts/offline_pack.sh：一条命令下官方原版包、生成 manifest.json 并打整包（MySQL 用官方完整二进制包，不用 minimal）",
+      "面板「更新」页新增「离线安装包」卡：显示目录、就绪包数、每个包是否齐全"
     ]
   },
   "components": {

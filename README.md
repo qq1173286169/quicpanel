@@ -1,3 +1,34 @@
+## 离线安装（内网机器 / 安装提速）
+
+面板装组件时默认走公网 + 国内镜像择优。要完全不走公网（或把安装时间从几十分钟压到几分钟），先准备离线包：
+
+```bash
+# 方式 1：在任意一台能上网的机器上生成（自动下官方原版包 + 生成清单 + 打整包）
+bash scripts/offline_pack.sh            # 产物在 ./qp-offline/
+
+# 方式 2：直接下载现成的离线包（约 950MB）
+#   https://github.com/qq1173286169/quicpanel/releases/tag/v1.9.1-offline
+
+# 到目标机器上
+mkdir -p /www/qp-offline
+tar xzf qp-offline.tar.gz -C /www/qp-offline --strip-components=1
+```
+
+`fetch()` 会先看 `/www/qp-offline/<和官网同名的包>`，命中就直接用（可用 `QP_SRC_CACHE` 改目录），
+装 Nginx / OpenSSL / PCRE2 / zlib / PHP / Redis / MySQL 全都不再下载。面板「更新」页的「离线安装包」卡能看到每个包是否就位。
+
+当前离线包内容（官方原版，MySQL 为完整二进制包而非 minimal）：
+
+| 组件 | 文件 | 大小 |
+|---|---|---|
+| Nginx | nginx-1.29.0.tar.gz | 1.2MB |
+| OpenSSL | openssl-3.5.0.tar.gz | 50.7MB |
+| PCRE2 | pcre2-10.45.tar.gz | 2.6MB |
+| zlib | zlib-1.3.1.tar.gz | 1.4MB |
+| PHP | php-8.4.14.tar.xz | 13.0MB |
+| Redis | redis-8.2.1.tar.gz | 3.7MB |
+| MySQL | mysql-8.4.6-linux-glibc2.28-x86_64.tar.xz | 877.0MB |
+
 # QuicPanel
 
 > 一套比宝塔更轻的 Linux 面板：一条命令装好，面板里点着装 Nginx / PHP / MySQL，**全部取官网最新版**，原生支持 **HTTP/3**，伪静态与默认优化参数开箱可用。
