@@ -2,20 +2,15 @@
   "channel": "stable",
   "published": "2026-12-29",
   "panel": {
-    "version": "1.6.2",
-    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.6.2/quicpanel-1.6.2.tar.gz",
-    "sha256": "18155cc28faf8bca787215d1dc09bc6247a1e7e9c1e4e53bb0ec2eb7b6ea0bfc",
+    "version": "1.7.0",
+    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.7.0/quicpanel-1.7.0.tar.gz",
+    "sha256": "e70badd92ec9dd41940b962dfcd9a71b7466ef8d5351208fecd8a45fe335fead",
     "notes": [
-      "前端导航竞态修复：快速切页时旧页面的晚到请求不再覆盖当前页，也不再一直转圈",
-      "PHP 扩展目录带 12 小时缓存 + 6 秒总预算，离线/被墙也不再卡住面板（异步线程池，不占事件循环）",
-      "概览 / PHP / 组件清单里的 psutil 与子进程调用改走线程池，页面加载不再互相拖死",
-      "IP 属地查询总预算 5 秒，接不通就先用日志口径出报表，缺的下次补",
-      "伪静态预设按站点类型过滤：静态站只给「不使用 / SPA」，反代站只给「不使用」，后端同步校验并拒绝不相容组合",
-      "修静态站 + WordPress 伪静态生成重复 location / 导致 nginx -t 失败的问题",
-      "/api/settings 收紧为白名单（更新源、自动检查），未知设置项返回 400，不再假保存",
-      "移动端：顶栏收起副标题、表格与来源条形图内部横向滚动，窄屏不再整页横向溢出",
-      "新增慢请求日志（>2s 记 warning）与 X-QP-Cost 响应头，方便定位卡顿",
-      "新增全链路自测脚本 tests/e2e_test.py 与浏览器走查 tests/ui_walk.py"
+      "站点默认高度适配 HTTP/3：Alt-Svc 带 persist=1（浏览器重启后仍走 h3）、0-RTT（ssl_early_data）、quic_retry、quic_gso、http3_max_concurrent_streams 256、回源带 Early-Data",
+      "面板自身可走 HTTP/3：设置页一键开启，Nginx 在 8443 终结 TLS/QUIC 并反代回面板（443 留给站点），带 Alt-Svc persist 与 HSTS",
+      "顶栏新增「当前连接协议」徽标（H3 / H2 / H1），来自浏览器 nextHopProtocol，能一眼看出这次访问到底有没有走 QUIC",
+      "报表新增「连接协议」卡片：直接统计 nginx 日志里 $server_protocol 的 HTTP/3 / HTTP/2 / HTTP/1.1 占比，并把 h3 占比放进 KPI",
+      "日志协议名归一（HTTP/2.0 → HTTP/2），缺 proto 字段时明确提示去应用默认日志格式"
     ]
   },
   "components": {

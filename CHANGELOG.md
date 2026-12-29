@@ -3,6 +3,28 @@
 版本号规则：`主.次.修订`。面板升级走 manifest（整包替换 + 探活回滚），组件升级走各自安装脚本。
 每次发版只需要改三处：`app/__init__.py` 的 `__version__`、`web/index.html` 的初始版本号、`releases/manifest.json`。
 
+## 1.7.0 — 2026-12-29
+
+**访问时高度适配 HTTP/3（H3 优先，而不是"支持就行"）**
+
+1. **站点侧 H3 优选**（默认开 HTTP/3 就有）
+   - `Alt-Svc: h3=":443"; ma=86400; persist=1` —— 带 persist，浏览器关掉重开也还记得用 h3；
+   - `ssl_early_data on`（0-RTT）+ 回源 `Early-Data $ssl_early_data`，让后端知道这是可重放的 0-RTT 请求；
+   - `quic_retry on` 抗放大攻击、`quic_gso on` 批量发包、`http3_max_concurrent_streams 256`（默认 100 容易排队）；
+   - `reuseport` 只在主站出现，避免多个 server 抢同一 UDP 端口；
+   - `Alt-Used: h3` 方便回源/日志判断。
+2. **面板自身走 HTTP/3**
+   - 设置页新增「面板 HTTP/3 加速」：开关 + 端口（默认 8443），一键生成 Nginx 入口，终结 TLS/QUIC 后反代回面板；
+   - 443 留给站点（`reuseport` 同端口只能一次），面板入口拒绝占用 443 并给中文提示；
+   - 生成失败/语法不过自动回滚配置文件，不会把线上 nginx 弄挂。
+3. **看得见 h3 有没有生效**
+   - 顶栏新增协议徽标（H3 / H2 / H1），取浏览器 `performance.nextHopProtocol`，就是这次访问真实用的协议；
+   - 报表新增「连接协议」卡片：按日志 `$server_protocol` 统计 HTTP/3 / HTTP/2 / HTTP/1.1 占比，KPI 里也给出 `h3_pct`；
+   - 协议名归一（`HTTP/2.0` → `HTTP/2`），日志没带 proto 字段时明确提示去应用默认日志格式。
+4. **测试**
+   - 全链路自测 117 项（新增 H3 优选参数 4 项、面板 H3 入口 7 项、报表协议 2 项）；
+   - 浏览器走查 34 项（新增协议徽标 2 项、报表协议卡片 1 项、面板 H3 开关 2 项）。
+
 ## 1.6.2 — 2026-12-29
 
 **全链路自测 + 一批"看着成功其实没生效"的问题**

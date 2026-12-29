@@ -258,9 +258,34 @@ function renderNav() {
   $$('#nav .nav-item').forEach(el => el.onclick = () => { location.hash = el.dataset.go; });
 }
 
+function connProto() {
+  // 浏览器能拿到的真实连接协议（Chromium/Firefox 都支持 nextHopProtocol）
+  const nav = performance.getEntriesByType('navigation')[0] || {};
+  const p = (nav.nextHopProtocol || '').toLowerCase();
+  if (!p) return '';
+  if (p.includes('h3') || p.includes('quic')) return 'h3';
+  if (p.includes('h2')) return 'h2';
+  return 'http/1.1';
+}
+
+function paintProto() {
+  const nh = connProto();
+  const b = $('#top-proto');
+  if (!b) return;
+  if (!nh) { b.hidden = true; return; }
+  const label = { h3: 'H3', h2: 'H2', 'http/1.1': 'H1' }[nh] || nh;
+  b.hidden = false;
+  b.className = 'badge ' + (nh === 'h3' ? 'h3' : 'mono');
+  b.textContent = label;
+  b.title = '当前页面连接协议：' + nh + (nh === 'h3'
+    ? '（HTTP/3 / QUIC 已生效）'
+    : '（首次访问会先走 ' + nh + '，拿到 Alt-Svc 后自动升级 h3）');
+}
+
 async function boot() {
   state.me = await api('/me');
   showApp();
+  paintProto();
   $('#brand-ver').textContent = 'v' + state.me.version;
   $('#top-user').textContent = state.me.user;
   $('#top-demo').hidden = !state.me.demo;
@@ -1497,7 +1522,7 @@ VIEWS.updates = async (force = false) => {
 
 /* ------------------------------------------------------------------ 设置 */
 VIEWS.settings = async () => {
-  const [st, me] = await Promise.all([api('/settings'), api('/me')]);
+  const [st, me, h3] = await Promise.all([api('/settings'), api('/me'), api('/panel/h3').catch(() => ({ on: false }))]);
   const pn = st.panel || {};
   const scheme = pn.https ? 'https' : 'http';
   $('#view').innerHTML = `
@@ -1550,6 +1575,26 @@ VIEWS.settings = async () => {
     </div>
 
     <div class="card" style="margin-top:14px">
+      <div class="card-head">
+        <div class="card-title">面板 HTTP/3 加速</div>
+        <div class="card-actions"><span id="h3-cur"></span></div>
+      </div>
+      <div class="stat-foot" style="margin-bottom:10px">
+        开启后面板自身也走 QUIC：Nginx 在独立端口终结 TLS 并反代回面板，浏览器拿到 Alt-Svc 后自动升级到 h3，
+        不支持 UDP 的网络自动回退 h2 / HTTP1.1。443 留给站点，这里用单独端口。
+      </div>
+      <div class="grid g3" style="gap:12px;align-items:end">
+        <label class="switch"><input type="checkbox" id="ph3-on" ${h3.on ? 'checked' : ''}><i></i><span>面板走 HTTP/3</span></label>
+        <div class="field"><label>H3 端口</label><input type="number" id="ph3-port" min="1" max="65535" value="${h3.port || 8443}"></div>
+        <div class="field"><label>访问地址</label><input type="text" id="ph3-url" readonly value="${esc(h3.on ? h3.url : '开启后生成')}"></div>
+      </div>
+      <div class="card-actions" style="margin-top:10px">
+        <button class="btn sm primary" id="btn-save-h3">保存并生效</button>
+        <span class="stat-foot" id="ph3-note">${esc(h3.note || '')}</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
       <div class="card-head"><div class="card-title">运行信息</div></div>
       <div class="kv">
         <div><b>面板版本</b><span>v${esc(me.version)}</span></div>
@@ -1593,6 +1638,21 @@ VIEWS.settings = async () => {
       }
       const r = await api('/settings/account', { method: 'POST', body: { username } });
       toast('用户名已改为 ' + r.username + '，下次用新用户名登录', 'ok', 6000);
+    } catch (e) { toast(e.message, 'err', 6000); }
+  };
+  const cp = connProto();
+  $('#h3-cur').innerHTML = cp
+    ? `当前连接：<b>${cp === 'h3' ? 'HTTP/3' : cp.toUpperCase()}</b>`
+    : '<span class="muted">当前连接协议未知</span>';
+  $('#btn-save-h3').onclick = async () => {
+    const on = $('#ph3-on').checked, port = +$('#ph3-port').value || 8443;
+    try {
+      const r = await api('/panel/h3', { method: 'POST', body: { on, port } });
+      $('#ph3-url').value = r.on ? r.url : '—';
+      $('#ph3-note').textContent = r.on ? '已开启：用 HTTPS 打开上面的地址，Alt-Svc 生效后浏览器会自动走 h3'
+                                        : '已关闭，面板 H3 入口已从 Nginx 配置里移除';
+      toast(on ? '面板 HTTP/3 已开启' : '面板 HTTP/3 已关闭', 'ok', 5000);
+      route();
     } catch (e) { toast(e.message, 'err', 6000); }
   };
   $('#btn-save-settings').onclick = async () => {
@@ -2170,6 +2230,14 @@ async function renderReport() {
           <td class="num">${fmtN(r.pv)}</td>${useProbe ? `<td class="num">${r.uv ? fmtN(r.uv) : '—'}</td>` : ''}<td class="num">${r.pct}%</td>
         </tr>`).join('') || `<tr><td colspan="${useProbe ? 5 : 4}" class="rp-empty">暂无访问</td></tr>`}</tbody>
       </table>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-head"><div class="card-title">连接协议</div>
+        <span class="stat-foot">HTTP/3 占比 ${k.h3_pct}% · 来自 nginx 日志的 $server_protocol</span></div>
+      ${(d.protocols || []).length ? `<div class="rp-bars">${barRows(d.protocols, 'name', 'pv', 'name')}</div>`
+        : `<div class="rp-empty">${esc(d.protocols_note || '这批日志里没有协议字段')}</div>`}
+      <div class="rp-note">站点开了 HTTP/3 后，浏览器首次访问走 h2，拿到 Alt-Svc 后自动切到 h3；这里能直接看到切换有没有发生。</div>
     </div>
 
     <div class="rp-grid2" style="margin-top:14px">

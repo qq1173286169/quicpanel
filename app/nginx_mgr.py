@@ -437,6 +437,100 @@ def _static_body(site: dict, stat: bool = False) -> str:
 """
 
 
+PANEL_H3_CONF = CONF_D / "00-quicpanel-panel.conf"
+PANEL_H3_DEFAULT_PORT = 8443
+
+
+def panel_h3_conf(panel_port: int, port: int = PANEL_H3_DEFAULT_PORT) -> str:
+    """面板自己也走 HTTP/3：Nginx 在独立端口收 TLS/H3，再反代回本机面板端口。
+
+    独立端口的理由：443 已经被站点占用，且 `reuseport` 同一端口只能出现一次，
+    面板另起一个端口最稳，也不会和站点抢 server_name。
+    """
+    crt, key = core.SSL_DIR / "panel.crt", core.SSL_DIR / "panel" / "selfsigned.key"
+    return f"""# 面板 HTTP/3 入口（由 QuicPanel 生成，改这行以上的内容会被覆盖）
+# 浏览器首次访问会拿到 Alt-Svc，之后自动升级到 h3；不支持 UDP 的环境自动回退 h2。
+server {{
+    listen {port} ssl;
+    listen [::]:{port} ssl;
+    listen {port} quic reuseport;
+    listen [::]:{port} quic reuseport;
+    http2 on;
+    http3 on;
+    quic_retry on;
+    quic_gso on;
+    http3_max_concurrent_streams 256;
+    ssl_early_data on;
+
+    server_name _;
+
+    ssl_certificate     {crt};
+    ssl_certificate_key {key};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:QP_PANEL:10m;
+    ssl_session_timeout 1d;
+
+    add_header Alt-Svc 'h3=":{port}"; ma=86400; persist=1' always;
+    add_header Strict-Transport-Security "max-age=15552000" always;
+    add_header X-Frame-Options SAMEORIGIN always;
+
+    location / {{
+        proxy_pass http://127.0.0.1:{panel_port};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Early-Data $ssl_early_data;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }}
+}}
+"""
+
+
+def panel_h3_apply(on: bool, panel_port: int, port: int = PANEL_H3_DEFAULT_PORT) -> dict:
+    """开/关面板 H3 入口，改完做 nginx -t + reload。"""
+    if on:
+        if not (1 <= int(port) <= 65535):
+            return {"ok": False, "output": "端口不合法"}
+        if int(port) == 443:
+            return {"ok": False, "output": "443 留给站点，面板 H3 请用别的端口（默认 8443）"}
+        try:
+            from . import cert_mgr
+            cert_mgr.write_selfsigned_default()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "output": f"证书准备失败：{exc}"}
+        write_file(PANEL_H3_CONF, panel_h3_conf(panel_port, int(port)))
+        txt = panel_h3_conf(panel_port, int(port))
+    else:
+        txt = ""
+        if PANEL_H3_CONF.exists():
+            PANEL_H3_CONF.unlink()
+    test = sh(["nginx", "-t"], timeout=30)
+    if not test.ok:
+        # 语法不过就回滚，别把线上 nginx 弄挂
+        if on:
+            if PANEL_H3_CONF.exists():
+                PANEL_H3_CONF.unlink()
+        elif txt:
+            write_file(PANEL_H3_CONF, txt)
+        return {"ok": False, "output": (test.stderr or test.stdout or "")[-600:]}
+    sh(["nginx", "-s", "reload"], timeout=30)
+    return {"ok": True, "output": "已生效" if on else "已关闭", "port": int(port) if on else 0}
+
+
+def panel_h3_state(panel_port: int) -> dict:
+    txt = PANEL_H3_CONF.read_text(errors="replace") if PANEL_H3_CONF.exists() else ""
+    port = PANEL_H3_DEFAULT_PORT
+    m = re.search(r"listen (\d+) quic", txt)
+    if m:
+        port = int(m.group(1))
+    return {"on": bool(txt), "port": port if txt else 0, "panel_port": panel_port,
+            "conf": str(PANEL_H3_CONF), "cert": str(core.SSL_DIR / "panel.crt")}
+
+
 def render(site: dict, quic_owner: bool = False) -> str:
     http3 = bool(site.get("http3")) and bool(site.get("ssl"))
     listen = ""
@@ -446,9 +540,19 @@ def render(site: dict, quic_owner: bool = False) -> str:
         listen = (f"    listen 443 quic{reuse};\n"
                   f"    listen [::]:443 quic{reuse};\n"
                   f"    http3 on;\n"
-                  f"    ssl_early_data on;\n")
-        head = ("    # ---- HTTP/3 ----\n"
-                "    add_header Alt-Svc 'h3=\":443\"; ma=86400' always;\n")
+                  # 0-RTT：回访直接带数据，省一个往返
+                  f"    ssl_early_data on;\n"
+                  # 抗放大攻击，QUIC 握手要求客户端先证明地址可达
+                  f"    quic_retry on;\n"
+                  # UDP GSO 批量发包，吞吐更高
+                  f"    quic_gso on;\n"
+                  # 单连接并发流上限（默认 100 偏保守，HTTP/3 站点吃多资源容易排队）
+                  f"    http3_max_concurrent_streams 256;\n")
+        head = ("    # ---- HTTP/3（优先使用，浏览器首次回退 h2，之后自动走 h3）----\n"
+                "    add_header Alt-Svc 'h3=\":443\"; ma=86400; persist=1' always;\n"
+                '    add_header Alt-Used "h3" always;\n'
+                "    # 告诉后端这是 0-RTT 重放风险请求（PHP 侧可据此拒绝非幂等请求）\n"
+                "    add_header Early-Data $ssl_early_data always;\n")
 
     force = (f"    # 强制 HTTPS（.well-known 留给证书校验）\n"
              f"    location /.well-known/acme-challenge/ {{ root {core.BASE / 'wwwacme'}; }}\n"

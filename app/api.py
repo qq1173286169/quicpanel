@@ -1048,6 +1048,32 @@ async def app_delete(file: str, user: str = auth):
 
 
 # ================================================================== 设置
+# ---------------------------------------------------------------- 面板自身 HTTP/3
+@router.get("/panel/h3")
+async def panel_h3_get(user: str = auth):
+    cfg = panelcfg.load()
+    st = nginx_mgr.panel_h3_state(cfg["port"])
+    st["url"] = f"https://<服务器IP>:{st['port']}/" if st["on"] else ""
+    st["note"] = ("面板 H3 用独立端口，443 留给站点；首次访问回退 h2/h1，拿到 Alt-Svc 后浏览器自动切到 h3"
+                  if st["on"] else "开启后可用 https://<服务器IP>:8443 访问面板，浏览器会自动优先走 HTTP/3")
+    return st
+
+
+@router.post("/panel/h3")
+async def panel_h3_set(payload: dict = Body(...), user: str = auth):
+    on = bool(payload.get("on"))
+    port = int(payload.get("port") or nginx_mgr.PANEL_H3_DEFAULT_PORT)
+    cfg = panelcfg.load()
+    res = nginx_mgr.panel_h3_apply(on, cfg["port"], port)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("output") or "应用失败")
+    await store.set_setting("panel_h3_port", str(port) if on else "")
+    await store.audit("panel-h3", f"{'开' if on else '关'} {port}", user)
+    st = nginx_mgr.panel_h3_state(cfg["port"])
+    st["url"] = f"https://<服务器IP>:{st['port']}/" if st["on"] else ""
+    return {"ok": True, **st}
+
+
 @router.get("/settings")
 async def settings_get(user: str = auth):
     keys = ("update_manifest_url", "auto_update_check")

@@ -106,6 +106,12 @@ def main():
     txt = read(conf)
     check("vhost 文件已生成", conf.exists() and "server_name t1.test www.t1.test" in txt)
     check("vhost 有 HTTP/3（quic + Alt-Svc）", "listen 443 quic" in txt and "Alt-Svc" in txt)
+    check("H3 优选：Alt-Svc 带 persist（跨浏览器重启仍走 h3）", 'persist=1' in txt, txt[:0])
+    check("H3 优选：0-RTT + retry + GSO + 并发流上限",
+          "ssl_early_data on" in txt and "quic_retry on" in txt
+          and "quic_gso on" in txt and "http3_max_concurrent_streams" in txt)
+    check("H3 优选：回源带上 Early-Data（0-RTT 重放标识）", "Early-Data $ssl_early_data" in txt)
+    check("H3 优选：只有主站带 reuseport（不重复监听冲突）", txt.count("reuseport") in (0, 2), str(txt.count("reuseport")))
     check("vhost 有强制 HTTPS 301", "return 301 https://$host" in txt)
     check("vhost 自动注入统计探针", '/__qp_stat.js' in txt and "sub_filter" in txt)
     check("站点根目录与首页已建", (DEMO / "wwwroot/t1.test/index.html").exists())
@@ -295,6 +301,11 @@ def main():
     section("报表 / 热度榜 / 属地 / 扫码")
     rp = c.get("/api/report", params={"site": "blog", "hours": 24}).json()
     check("报表返回 KPI 与趋势", "kpi" in rp and len(rp.get("series") or []) > 0, list(rp)[:8])
+    check("报表带连接协议分布", isinstance(rp.get("protocols"), list) and "h3_pct" in rp.get("kpi", {}),
+          str(rp.get("protocols"))[:120])
+    check("协议名归一（HTTP/1.1 · HTTP/2 · HTTP/3）",
+          {p["name"] for p in rp.get("protocols") or []} <= {"HTTP/1.1", "HTTP/2", "HTTP/3"}
+          and len(rp.get("protocols") or []) >= 1, str([p["name"] for p in rp.get("protocols") or []])[:80])
     check("URL 热度榜 ≥ 10 条", len(rp.get("hot_urls") or []) >= 10, f"{len(rp.get('hot_urls') or [])} 条")
     check("热度榜有排名且第一是 /", rp["hot_urls"][0]["rank"] == 1, str(rp["hot_urls"][0])[:80])
     check("属地有地区分布", bool(rp["geo"]["regions"]), str(rp["geo"]["regions"])[:80])
@@ -316,6 +327,22 @@ def main():
     r = c.post("/api/tokens/revoke", json={"token": tok})
     r2 = httpx.get(f"{BASE}/api/sites", verify=False, headers={"Authorization": f"Bearer {tok}"})
     check("吊销后令牌立刻失效", r2.status_code == 401, str(r2.status_code))
+
+    section("面板自身 HTTP/3 入口")
+    r = c.get("/api/panel/h3")
+    check("面板 H3 状态可查（默认关）", r.status_code == 200 and r.json().get("on") in (True, False), r.text[:120])
+    r = c.post("/api/panel/h3", json={"on": True, "port": 8443})
+    pconf = DEMO / "nginx/conf.d/00-quicpanel-panel.conf"
+    ptxt = read(pconf)
+    check("开启后生成面板 H3 入口配置", r.status_code == 200 and r.json().get("on") and pconf.exists(), r.text[:160])
+    check("面板入口：8443 上 QUIC + Alt-Svc 带 persist",
+          "listen 8443 quic" in ptxt and 'persist=1' in ptxt and 'h3=":8443"' in ptxt)
+    check("面板入口：反代回本机面板端口", "proxy_pass http://127.0.0.1:" in ptxt and "X-Forwarded-Proto https" in ptxt)
+    check("面板入口：0-RTT 与 HSTS", "ssl_early_data on" in ptxt and "Strict-Transport-Security" in ptxt)
+    r = c.post("/api/panel/h3", json={"on": True, "port": 443})
+    check("面板入口拒绝占用 443（留给站点）", r.status_code == 400, r.text[:120])
+    r = c.post("/api/panel/h3", json={"on": False, "port": 8443})
+    check("关闭后面板 H3 配置被移除", r.status_code == 200 and not pconf.exists(), r.text[:120])
 
     section("设置：口令（改 → 旧失效 → 新可用 → 还原）")
     _password_flow(c, pw, init_ver)
@@ -396,6 +423,7 @@ def validate_nginx(site: dict) -> str:
                 .replace("    http2 on;\n", "").replace("    http3 on;\n", "")
                 .replace("    ssl_early_data on;\n", ""))
     text = re.sub(r"^\s*listen .* quic.*$", "    # quic", text, flags=re.M)
+    text = re.sub(r"^\s*(quic_retry|quic_gso|http3_max_concurrent_streams)\s+.*$", "    # quic opt", text, flags=re.M)
     text = re.sub(r"^\s*include .*waf/site-.*$", "    # waf stub", text, flags=re.M)
     text = re.sub(r"^\s*include .*waf/chain-.*$", "    # chain stub", text, flags=re.M)
     (tmp / "conf.d/site.conf").write_text(text)

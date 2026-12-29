@@ -62,6 +62,11 @@ def main():
         page.wait_for_selector("#shell", timeout=15000)
         ok("登录进入主界面", page.is_visible("#shell"))
 
+        # 顶栏「当前连接协议」徽标（浏览器真实 nextHopProtocol）
+        proto_txt = page.inner_text("#top-proto") if page.query_selector("#top-proto") else ""
+        ok("顶栏显示当前连接协议", bool(proto_txt.strip()), proto_txt)
+        ok("协议徽标是 H3/H2/H1 之一", proto_txt.strip() in ("H3", "H2", "H1"), proto_txt)
+
         # 逐个视图点开
         page.evaluate("location.hash = 'dashboard'")
         page.wait_for_timeout(1200)
@@ -111,6 +116,9 @@ def main():
             ok("报表有时间档按钮", False, "找不到 [data-hours]")
         ok("报表有 URL 热度榜 Top 20", "URL 热度榜" in page.inner_text("#view"))
         ok("报表有 IP 属地分布", "属地" in page.inner_text("#view"))
+        rep_txt = page.inner_text("#view")
+        ok("报表有连接协议分布（HTTP/3 可见）", "连接协议" in rep_txt and "HTTP/3" in rep_txt,
+           rep_txt[rep_txt.find("连接协议"):][:60].replace("\n", " "))
         page.screenshot(path=str(SHOT / "ui-report-7d.png"), full_page=True)
 
         # 优化页：切档 → 页面回读值跟着变
@@ -174,6 +182,26 @@ def main():
             page.wait_for_timeout(1200)
         else:
             ok("设置页有更新通道下拉", False, "")
+
+        # 面板自身 HTTP/3 开关（开 → 生成配置 → 关 → 清理）
+        page.evaluate("location.hash = 'settings'")
+        page.wait_for_timeout(1500)
+        ph3 = page.query_selector("#ph3-on")
+        if ph3:
+            page.evaluate("document.querySelector('#ph3-on').checked = true")
+            page.click("#btn-save-h3")
+            page.wait_for_timeout(2200)
+            conf = ROOT / "demo/nginx/conf.d/00-quicpanel-panel.conf"
+            ok("开面板 H3 后生成 8443 QUIC 入口", conf.exists() and "listen 8443 quic" in conf.read_text(),
+               "conf 不存在" if not conf.exists() else "ok")
+            page.evaluate("location.hash = 'settings'")
+            page.wait_for_timeout(1600)
+            page.evaluate("document.querySelector('#ph3-on').checked = false")
+            page.click("#btn-save-h3")
+            page.wait_for_timeout(2200)
+            ok("关面板 H3 后配置清理", not conf.exists())
+        else:
+            ok("设置页有面板 H3 开关", False, "")
 
         # 手机窄屏渲染
         page.set_viewport_size({"width": 390, "height": 844})

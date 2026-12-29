@@ -9,6 +9,12 @@
 
 ---
 
+## 高度适配 HTTP/3
+
+- 站点：`Alt-Svc` 带 `persist=1` + 0-RTT + `quic_retry` / `quic_gso` / `http3_max_concurrent_streams`，H2/H1 自动回退；
+- 面板：设置页一键把面板本身也挂到 Nginx 的 QUIC 入口（默认 8443，443 留给站点）；
+- 可观测：顶栏协议徽标（H3/H2/H1）+ 报表「连接协议」卡片直接看 h3 占比。
+
 ## 1. 一条命令安装
 
 ```bash

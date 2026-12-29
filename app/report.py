@@ -31,6 +31,7 @@ from . import stats, store
 LOG_RE = re.compile(
     r'^(?P<ip>\S+) - (?P<user>\S+) \[(?P<tm>[^\]]+)\] "(?P<req>[^"]*)" '
     r'(?P<status>\d{3}) (?P<bytes>\d+|-) "(?P<ref>[^"]*)" "(?P<ua>[^"]*)"'
+    r'(?: .*?proto=(?P<proto>[A-Za-z0-9./]+))?'
 )
 MAX_BYTES = 32 * 1024 * 1024       # 单次最多读日志尾部 32MB，30 天的大站也够
 MAX_GEO_LOOKUP = 300               # 单次报表最多补查多少个新 IP，剩下的下轮再查
@@ -412,6 +413,7 @@ def aggregate(lines: list[str], since: float, until: float, self_hosts: set[str]
     browsers: Counter = Counter()
     bots: Counter = Counter()
     h3 = 0
+    protos: Counter = Counter()
     total_bytes = 0
     paths: Counter = Counter()
     ua_of: dict[str, str] = {}
@@ -446,7 +448,15 @@ def aggregate(lines: list[str], since: float, until: float, self_hosts: set[str]
         if dev == "bot":
             bots[_bot_name(ua)] += 1
         status[f"{st[0]}xx"] += 1
-        if "h3=" in line and "h3=1" in line:
+        proto = (m.groupdict().get("proto") or "").upper()
+        proto = {"HTTP/1.0": "HTTP/1.0", "HTTP/1.1": "HTTP/1.1",
+                 "HTTP/2.0": "HTTP/2", "HTTP/2": "HTTP/2",
+                 "HTTP/3.0": "HTTP/3", "HTTP/3": "HTTP/3"}.get(proto, proto)
+        if proto:
+            protos[proto] += 1
+            if proto.endswith("3.0") or "HTTP/3" in proto or "QUIC" in proto:
+                h3 += 1
+        elif "h3=" in line and "h3=1" in line:
             h3 += 1
         req = m.group("req").split()
         if len(req) >= 2:
@@ -481,6 +491,7 @@ def aggregate(lines: list[str], since: float, until: float, self_hosts: set[str]
         "bots": bots,
         "paths": paths,
         "h3": h3,
+        "protocols": protos,
         "bytes": total_bytes,
         "ua_of": ua_of,
         "last_of": last_of,
@@ -594,6 +605,11 @@ async def build(site: str, hours: int = 24) -> dict:
             "pv_prev": pv_prev(), "uv_prev": prev["uv"],
         },
         "series": cur["series"],
+        # 连接协议分布：验证 HTTP/3 到底有没有被用上（h3 占比是这套环境的硬指标）
+        "protocols": [{"name": k, "pv": v, "pct": _pct(v, cur["pv"])}
+                      for k, v in cur["protocols"].most_common(5)],
+        "protocols_note": ("" if cur["protocols"]
+                           else "这批日志里没有 proto= 字段（日志格式没带 $server_protocol），先在 Nginx 设置里应用默认日志格式"),
         "sources": sources,
         "referrers": [{"host": h, "pv": n, "pct": _pct(n, cur["pv"])}
                       for h, n in cur["ref_hosts"].most_common(10)],
