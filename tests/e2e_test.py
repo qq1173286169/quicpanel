@@ -135,6 +135,47 @@ def main():
     bad_conf = validate_nginx(t2)
     check("生成的 vhost 通过 nginx -t 语法校验", bad_conf == "", bad_conf[:200])
 
+    section("站点 TLS：1.0–1.3 逐版本开关")
+    tls_txt = read(DEMO / "nginx/conf.d/t1.test.conf")
+    check("新建站点默认允许 TLS1.1–1.3（1.0 关闭）",
+          "ssl_protocols TLSv1.1 TLSv1.2 TLSv1.3;" in tls_txt and "TLSv1 " not in tls_txt,
+          [l for l in tls_txt.splitlines() if "ssl_protocols" in l])
+    check("默认含 1.1 → 自动配 legacy 套件 + SECLEVEL=1",
+          "@SECLEVEL=1" in tls_txt and "AES128-SHA:" in tls_txt, "")
+    r = c.patch("/api/sites/" + str(t1_id := next(s for s in c.get('/api/sites').json()['sites']
+                                                 if s['name'] == 't1.test')['id']),
+                json={"tls_versions": "1.0,1.1,1.2,1.3"})
+    check("四版本全开可保存", r.status_code == 200 and r.json()["site"]["tls_versions"] == "1.0,1.1,1.2,1.3",
+          r.text[:160])
+    tls_txt = read(DEMO / "nginx/conf.d/t1.test.conf")
+    check("TLS1.0 用 nginx 关键字 TLSv1（不是 TLSv1.0）",
+          "ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3;" in tls_txt,
+          [l for l in tls_txt.splitlines() if "ssl_protocols" in l])
+    check("老协议配 legacy 套件 + @SECLEVEL=0（否则 OpenSSL3 直接拒 TLS1.0）",
+          "AES128-SHA" in tls_txt and "@SECLEVEL=0" in tls_txt)
+    check("老协议时 ssl_prefer_server_ciphers on", "ssl_prefer_server_ciphers on;" in tls_txt)
+    _t1 = next(s for s in c.get("/api/sites").json()["sites"] if s["name"] == "t1.test")
+    err = validate_nginx(_t1)
+    check("四版本全开（TLSv1 + SECLEVEL=0）仍通过 nginx -t", err == "", err[:200])
+    r = c.patch(f"/api/sites/{t1_id}", json={"tls_versions": "1.2,1.3"})
+    tls_txt = read(DEMO / "nginx/conf.d/t1.test.conf")
+    check("只留 1.2/1.3 时 1.0/1.1 被移除且恢复现代套件",
+          "ssl_protocols TLSv1.2 TLSv1.3;" in tls_txt and "SECLEVEL" not in tls_txt
+          and "AES128-SHA:" not in tls_txt, r.text[:120])
+    r = c.patch(f"/api/sites/{t1_id}", json={"tls_versions": "1.1,1.2,1.3"})
+    tls_txt = read(DEMO / "nginx/conf.d/t1.test.conf")
+    check("只要 1.1 时用 SECLEVEL=1（1.1 不需要降到 0）",
+          "TLSv1.1 TLSv1.2 TLSv1.3;" in tls_txt and "@SECLEVEL=1" in tls_txt)
+    check("逐版本开关不影响 HTTP/3 段",
+          "listen 443 quic" in tls_txt and "http3 on" in tls_txt)
+    r = c.patch(f"/api/sites/{t1_id}", json={"tls_versions": "1.4"})
+    check("非法版本被拒（1.4）", r.status_code == 400 and "不支持" in r.text, r.text[:120])
+    r = c.patch(f"/api/sites/{t1_id}", json={"tls_versions": ""})
+    check("一个版本都不选被拒", r.status_code == 400, r.text[:120])
+    r = c.patch(f"/api/sites/{t1_id}", json={"tls_versions": "TLSv1.2,v1.3"})
+    check("带前缀写法也能识别（TLSv1.2,v1.3 → 1.2,1.3）",
+          r.status_code == 200 and r.json()["site"]["tls_versions"] == "1.2,1.3", r.text[:160])
+
     section("设置生效：伪静态 / 强制跳转 / 站点开关")
     r = c.post(f"/api/sites/{t2['id']}/rewrite/preset", json={"preset": "none"})
     check("切换伪静态预设生效", "/index.html" not in read(rw), read(rw)[:80])

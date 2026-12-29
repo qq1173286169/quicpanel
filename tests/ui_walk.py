@@ -98,7 +98,24 @@ def main():
         page.wait_for_timeout(300)
         val = page.input_value("#f-rewrite")
         ok("反代站自动归位到「不使用」", val == "none", val)
-        page.screenshot(path=str(SHOT / "ui-site-form-static.png"))
+        # TLS 版本四开关：能点、默认 1.0 关、开 SSL 后至少留一个
+        page.select_option("#f-kind", "php")
+        page.wait_for_timeout(300)
+        chips = page.eval_on_selector_all("#f-tls .tls-chip",
+                 "els => els.map(e => ({v:e.dataset.v, on:e.classList.contains('on')}))")
+        ok("站点表单有 TLS 1.0–1.3 四个开关", [c["v"] for c in chips] == ["1.0", "1.1", "1.2", "1.3"], str(chips))
+        ok("默认只关 TLS1.0（1.1/1.2/1.3 开）",
+           [c["v"] for c in chips if c["on"]] == ["1.1", "1.2", "1.3"], str([c["v"] for c in chips if c["on"]]))
+        page.click("#f-tls .tls-chip[data-v='1.0']")
+        page.wait_for_timeout(200)
+        on0 = page.eval_on_selector("#f-tls .tls-chip[data-v='1.0']", "e => e.classList.contains('on')")
+        note = page.inner_text("#f-tls-note")
+        ok("点一下 TLS1.0 就打开且提示老协议风险", on0 and "1.0" in note and "老" in note, note[:80])
+        page.click("#f-tls .tls-chip[data-v='1.3']")
+        page.wait_for_timeout(200)
+        off3 = page.eval_on_selector("#f-tls .tls-chip[data-v='1.3']", "e => !e.classList.contains('on')")
+        ok("再点一下 TLS1.3 就关闭（可自由取舍）", off3)
+        page.screenshot(path=str(SHOT / "ui-site-form-tls.png"))
         page.click(".sheet [data-cancel]")
         page.wait_for_timeout(400)
 

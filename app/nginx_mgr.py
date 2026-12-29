@@ -274,9 +274,7 @@ server {{
     # ---- TLS ----
     ssl_certificate     {cert};
     ssl_certificate_key {key};
-    ssl_protocols       TLSv1.2 TLSv1.3;
-    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
-    ssl_prefer_server_ciphers off;
+{tls_block}
     ssl_session_cache   shared:QP_SSL:10m;
     ssl_session_timeout 1d;
     ssl_session_tickets off;
@@ -534,6 +532,55 @@ def panel_h3_state(panel_port: int) -> dict:
             "conf": str(PANEL_H3_CONF), "cert": str(core.SSL_DIR / "panel.crt")}
 
 
+# ------------------------------------------------------------- 站点 TLS 版本
+TLS_ALL = ("1.0", "1.1", "1.2", "1.3")
+TLS_DEFAULT = "1.1,1.2,1.3"
+
+# 现代套件：只给 TLS1.2 / 1.3 用的 AEAD 套件
+MODERN_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+                  "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305")
+# 老设备套件：TLS1.0/1.1 也要能协商（含 CBC-SHA1，仅这些版本会用到）
+LEGACY_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+                  "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
+                  "ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:"
+                  "ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:"
+                  "AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA:AES128-SHA256")
+
+
+def tls_versions(site: dict) -> list[str]:
+    """站点允许的 TLS 版本（按 1.0→1.3 排序，至少保证有一个）。"""
+    raw = (site.get("tls_versions") or TLS_DEFAULT)
+    picked = {x.strip() for x in str(raw).split(",")}
+    out = [v for v in TLS_ALL if v in picked]
+    return out or ["1.2", "1.3"]
+
+
+def tls_block(site: dict) -> str:
+    """生成 vhost 里的 ssl_protocols / ssl_ciphers 段。
+
+    TLS1.0/1.1 需要老套件 + 放宽 OpenSSL 安全等级（3.x 默认 @SECLEVEL=2 会直接拒掉
+    这两档），所以按版本组合出对应套件；1.0 要 SECLEVEL=0，1.1 用 1 即可。
+    HTTP/3 走 QUIC，协议规定只能用 TLS1.3，与这里的开关互不影响。
+    """
+    vers = tls_versions(site)
+    # TLS1.0 在 nginx/OpenSSL 里的关键字是 TLSv1（没有 ".0"），其余按 TLSv1.x
+    proto = " ".join(("TLSv1" if v == "1.0" else "TLSv" + v) for v in vers)
+    legacy = any(v in ("1.0", "1.1") for v in vers)
+    lines = ["    # ---- TLS（面板可逐版本开关）----",
+             f"    # 允许：TLS {' / '.join(vers)}"
+             + ("；HTTP/3(QUIC) 固定 TLS1.3" if site.get("http3") and site.get("ssl") else "")]
+    lines.append(f"    ssl_protocols {proto};")
+    if legacy:
+        seclevel = "0" if "1.0" in vers else "1"
+        lines.append(f"    ssl_ciphers {LEGACY_CIPHERS}@SECLEVEL={seclevel};")
+        lines.append("    # 老版本客户端优先用服务端决定的套件")
+        lines.append("    ssl_prefer_server_ciphers on;")
+    else:
+        lines.append(f"    ssl_ciphers {MODERN_CIPHERS};")
+        lines.append("    ssl_prefer_server_ciphers off;")
+    return "\n".join(lines) + "\n"
+
+
 def render(site: dict, quic_owner: bool = False) -> str:
     http3 = bool(site.get("http3")) and bool(site.get("ssl"))
     listen = ""
@@ -599,6 +646,7 @@ def render(site: dict, quic_owner: bool = False) -> str:
         quic_listen=listen,
         http3_head=head,
         http3_badge="+ HTTP/3 (QUIC)" if http3 else "",
+        tls_block=tls_block(site),
         cert=site.get("cert_path") or str(core.SSL_DIR / "selfsigned.crt"),
         key=site.get("key_path") or str(core.SSL_DIR / "selfsigned.key"),
         body=body,

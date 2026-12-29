@@ -531,6 +531,11 @@ VIEWS.sites = async () => {
   });
 };
 
+const TLS_VERS = ['1.0', '1.1', '1.2', '1.3'];
+const tlsOn = (site, v) => site
+  ? (site.tls_versions || '1.1,1.2,1.3').split(',').map(x => x.trim()).includes(v)
+  : v !== '1.0';
+
 function siteForm(site, meta) {
   const phpVers = (meta && meta.phpVers) || [];
   const isNew = !site;
@@ -562,6 +567,14 @@ function siteForm(site, meta) {
         <label class="switch"><input type="checkbox" id="f-ssl" ${site?.ssl ? 'checked' : ''}><i></i><span>开启 SSL</span></label>
         <label class="switch"><input type="checkbox" id="f-http3" ${site?.http3 !== 0 ? 'checked' : ''}><i></i><span>开启 HTTP/3</span></label>
         <label class="switch"><input type="checkbox" id="f-force" ${site?.force_https ? 'checked' : ''}><i></i><span>强制 HTTPS</span></label>
+      </div>
+      <div class="tls-pick" style="margin-top:12px">
+        <div class="tls-pick-head">TLS 版本（逐个开关，1.0–1.3 可同时允许）</div>
+        <div class="chip-row" id="f-tls">
+          ${TLS_VERS.map(v => `<label class="chip tls-chip ${tlsOn(site, v) ? 'on' : ''}" data-v="${v}">
+            <input type="checkbox" ${tlsOn(site, v) ? 'checked' : ''}> TLS ${v}</label>`).join('')}
+        </div>
+        <div class="stat-foot" id="f-tls-note" style="margin-top:6px"></div>
       </div>
       <div class="stat-foot" style="margin-top:8px">
         勾了 HTTP/3 但没证书时，面板会先签一张自签证书让 QUIC 跑起来；拿到正式证书后可在「证书」页替换。
@@ -595,6 +608,26 @@ function siteForm(site, meta) {
     onShow: sheet => {
       $('#f-kind', sheet).onchange = () => syncRewrite(sheet);
       syncRewrite(sheet);
+      const paintTlsNote = () => {
+        const on = $$('#f-tls .tls-chip', sheet).filter(c => c.querySelector('input').checked)
+          .map(c => c.dataset.v);
+        const h3 = $('#f-http3', sheet).checked;
+        let note = on.length ? `已允许 TLS ${on.join(' / ')}` : '一个都没开，HTTPS 会连不上';
+        if (on.some(v => v === '1.0' || v === '1.1')) {
+          note += '；1.0/1.1 属老协议，只为老设备兼容，现代浏览器会标「不安全」，不需要就别开';
+        }
+        if (h3) note += '；HTTP/3 走 QUIC，协议固定 TLS1.3，与上面开关无关';
+        $('#f-tls-note', sheet).textContent = note;
+      };
+      $$('#f-tls .tls-chip', sheet).forEach(c => c.onclick = e => {
+        e.preventDefault();
+        const box = c.querySelector('input');
+        box.checked = !box.checked;
+        c.classList.toggle('on', box.checked);
+        paintTlsNote();
+      });
+      $('#f-http3', sheet).onchange = paintTlsNote;
+      paintTlsNote();
     },
     onOk: async sheet => {
       const payload = {
@@ -606,8 +639,11 @@ function siteForm(site, meta) {
         ssl: $('#f-ssl', sheet).checked,
         http3: $('#f-http3', sheet).checked,
         force_https: $('#f-force', sheet).checked,
+        tls_versions: $$('#f-tls .tls-chip', sheet)
+          .filter(c => c.querySelector('input').checked).map(c => c.dataset.v).join(','),
       };
       if (payload.http3 && !payload.ssl) { toast('开 HTTP/3 需要先开 SSL', 'err'); return false; }
+      if (payload.ssl && !payload.tls_versions) { toast('至少允许一个 TLS 版本', 'err'); return false; }
       if (payload.kind !== 'php' && ['wordpress', 'laravel', 'thinkphp', 'nextcloud', 'discuz', 'dedecms', 'typecho'].includes(payload.rewrite)) {
         toast('这个伪静态预设只给 PHP 站用，换个预设', 'err'); return false;
       }
@@ -639,6 +675,7 @@ async function siteDetail(site, meta) {
       <div><b>配置文件</b><span>${esc(conf.path)}</span></div>
       <div><b>PHP 池</b><span>${site.kind === 'php' ? '独立 FPM 池 /run/php/qp-' + site.name + '-' + site.php_version + '.sock' : '不使用'}</span></div>
       <div><b>证书</b><span>${esc(site.cert_path || '未配置')}</span></div>
+      <div><b>TLS 版本</b><span>${esc((site.tls_versions || '1.1,1.2,1.3').split(',').map(v => 'TLS ' + v).join(' / '))}${site.http3 && site.ssl ? ' · HTTP/3 强制 TLS 1.3' : ''}</span></div>
     </div>
     <div class="card-actions" style="margin-bottom:10px">
       <button class="btn sm" id="d-edit">编辑设置</button>

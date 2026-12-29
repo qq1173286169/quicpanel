@@ -45,6 +45,7 @@ class SiteBody(BaseModel):
     force_https: bool = False
     rewrite: str = "none"
     index_files: str = "index.php index.html"
+    tls_versions: str = "1.1,1.2,1.3"     # 允许的 TLS 版本，逗号分隔（1.0/1.1/1.2/1.3 可任选）
     remark: str = ""
 
 
@@ -58,6 +59,7 @@ class SitePatch(BaseModel):
     force_https: bool | None = None
     rewrite: str | None = None
     index_files: str | None = None
+    tls_versions: str | None = None
     remark: str | None = None
     enabled: bool | None = None
 
@@ -158,6 +160,20 @@ async def _apply_nginx() -> dict:
     return {"ok": res.ok, "output": res.text[-1200:], "nginx_test": res.code}
 
 
+def _tls_versions(raw: str | None) -> str:
+    """把用户勾的 TLS 版本规整成 "1.1,1.2,1.3"（去重、按版本排序、校验非法值）。"""
+    if raw is None or str(raw).strip() == "":
+        raise HTTPException(400, "至少要允许一个 TLS 版本")
+    picked = [re.sub(r"^(?i:tls)", "", x.strip()).lstrip("vV") for x in str(raw).split(",") if x.strip()]
+    bad = [x for x in picked if x not in nginx_mgr.TLS_ALL]
+    if bad:
+        raise HTTPException(400, f"不支持的 TLS 版本：{','.join(bad)}（只能是 1.0 / 1.1 / 1.2 / 1.3）")
+    vers = [v for v in nginx_mgr.TLS_ALL if v in set(picked)]
+    if not vers:
+        raise HTTPException(400, "至少要允许一个 TLS 版本")
+    return ",".join(vers)
+
+
 def _prepare_site(body: SiteBody) -> dict:
     name = nginx_mgr.slug(body.name)
     if body.root:
@@ -175,7 +191,8 @@ def _prepare_site(body: SiteBody) -> dict:
         raise HTTPException(400, "HTTP/3 需要证书：请先开启 SSL（或让面板自签）")
     if body.rewrite and not nginx_mgr.preset_allowed(body.kind, body.rewrite):
         raise HTTPException(400, "伪静态预设和站点类型不匹配：静态站选「不使用 / 单页应用 SPA」，反代站只能选「不使用」")
-    return {"name": body.name, "slug": name, "root": str(root), "domains": domains}
+    return {"name": body.name, "slug": name, "root": str(root), "domains": domains,
+            "tls_versions": _tls_versions(body.tls_versions)}
 
 
 @router.get("/sites")
@@ -221,6 +238,7 @@ async def sites_create(body: SiteBody, user: str = auth):
             "proxy_pass": body.proxy_pass, "ssl": int(body.ssl), "http3": int(body.http3),
             "force_https": int(body.force_https), "rewrite": body.rewrite,
             "index_files": body.index_files, "enabled": 1, "remark": body.remark,
+            "tls_versions": prep["tls_versions"],
             "cert_path": None, "key_path": None}
 
     if body.ssl:
@@ -248,6 +266,8 @@ async def sites_patch(site_id: int, body: SitePatch, user: str = auth):
              for k, v in body.model_dump(exclude_none=True).items()}
     if patch.get("http3") and patch.get("ssl") is None and not site["ssl"]:
         raise HTTPException(400, "开启 HTTP/3 前请先开启 SSL")
+    if "tls_versions" in patch:
+        patch["tls_versions"] = _tls_versions(patch["tls_versions"])
     if patch.get("rewrite") and not nginx_mgr.preset_allowed(patch.get("kind") or site["kind"], patch["rewrite"]):
         raise HTTPException(400, "伪静态预设和站点类型不匹配，换个预设或改站点类型")
     await store.update_site(site_id, **patch)

@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS sites (
     rewrite TEXT NOT NULL DEFAULT 'none',
     index_files TEXT NOT NULL DEFAULT 'index.php index.html',
     enabled INTEGER NOT NULL DEFAULT 1,
+    tls_versions TEXT NOT NULL DEFAULT '1.1,1.2,1.3',  -- 允许的 TLS 版本，逗号分隔：1.0,1.1,1.2,1.3
     remark TEXT,
     created_at INTEGER NOT NULL
 );
@@ -104,6 +105,11 @@ async def init() -> None:
     ensure_dirs()
     async with aiosqlite.connect(DB_FILE) as db:
         await db.executescript(SCHEMA)
+        cur = await db.execute("PRAGMA table_info(sites)")
+        cols = {r[1] for r in await cur.fetchall()}
+        if "tls_versions" not in cols:  # 老库补列：默认 1.1/1.2/1.3 全开
+            await db.execute(
+                "ALTER TABLE sites ADD COLUMN tls_versions TEXT NOT NULL DEFAULT '1.1,1.2,1.3'")
         await db.commit()
 
 
