@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # QuicPanel 一键安装脚本
 #
-#   curl -fsSL https://get.quicpanel.dev | bash
+#   curl -fsSL https://raw.githubusercontent.com/qq1173286169/quicpanel/main/get.sh | bash
 #   或   bash install.sh --port 8888 --with-nginx --with-php 8.6.1 --with-mysql 8.4.13
+#   （get.sh 会下载 release 包再调它；本脚本自身要求整包在本地）
 #
 #   装完之后在 SSH 里敲 cx（或 CX）进入管理菜单：改端口 / 改登录地址 / 改账号口令 / 开关 HTTPS
 #

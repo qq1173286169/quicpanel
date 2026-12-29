@@ -12,8 +12,12 @@
 ## 1. 一条命令安装
 
 ```bash
-curl -fsSL https://get.quicpanel.dev | bash
+curl -fsSL https://raw.githubusercontent.com/qq1173286169/quicpanel/main/get.sh | bash
 ```
+
+> 源码仓库：<https://github.com/qq1173286169/quicpanel>　发布包：<https://github.com/qq1173286169/quicpanel/releases>
+> `get.sh` 会读最新 release、下载 `quicpanel-<ver>.tar.gz`、有 `.sha256` 就校验，再调包里的 `install.sh`。
+> 带参数要这么写：`curl -fsSL .../get.sh | bash -s -- --with-nginx --with-php 8.6.1`
 
 装完会直接打印面板地址与**初始口令**（同时写入 `/www/server/panel/initial_password.txt`，仅 root 可读）。
 
