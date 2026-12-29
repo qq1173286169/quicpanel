@@ -174,6 +174,8 @@ echo
 echo "== 监控报表"
 check "GET /api/report" "$($CURL -b "$JAR" "$BASE/api/report?site=blog&hours=24")" '"accuracy"'
 check "报表有 KPI" "$($CURL -b "$JAR" "$BASE/api/report?site=blog&hours=24")" '"kpi"'
+check "报表有 URL 热度榜" "$($CURL -b "$JAR" "$BASE/api/report?site=blog&hours=24")" '"hot_urls"'
+check "热度榜带排名" "$($CURL -b "$JAR" "$BASE/api/report?site=blog&hours=24")" '"rank"'
 check "报表有来源分类" "$($CURL -b "$JAR" "$BASE/api/report?site=blog&hours=24")" '"搜索引擎"'
 check "报表有不存在的站点 404" "$($CURL -b "$JAR" -o /dev/null -w '%{http_code}' "$BASE/api/report?site=nope&hours=24")" '404'
 check "GET /api/report/geo" "$($CURL -b "$JAR" "$BASE/api/report/geo")" '"provider"'

@@ -373,6 +373,20 @@ def _bot_name(ua: str) -> str:
     return "其它爬虫"
 
 
+def _hot_urls(cur: dict, probe: dict, source: str) -> list[dict]:
+    """URL 热度榜：优先用探针口径（能带页面标题和去重访客数），没有探针就退回日志。"""
+    if source == "probe" and probe.get("hot_pages"):
+        rows = [{"path": r["path"], "title": r.get("title") or "", "pv": r["pv"],
+                 "uv": r.get("uv") or 0, "pct": r["pct"]} for r in probe["hot_pages"]]
+    else:
+        titles = {r["path"]: r.get("title") or "" for r in (probe.get("hot_pages") or [])}
+        rows = [{"path": p, "title": titles.get(p, ""), "pv": n, "uv": 0, "pct": _pct(n, cur["pv"])}
+                for p, n in cur["paths"].most_common(20)]
+    for i, r in enumerate(rows, 1):
+        r["rank"] = i
+    return rows[:20]
+
+
 def _pct(n: int, total: int) -> float:
     return round(n * 100.0 / total, 1) if total else 0.0
 
@@ -610,4 +624,6 @@ async def build(site: str, hours: int = 24) -> dict:
         "status": {k: cur["status"].get(k, 0) for k in ("2xx", "3xx", "4xx", "5xx")},
         "top_paths": [{"path": p, "pv": n, "pct": _pct(n, cur["pv"])}
                       for p, n in cur["paths"].most_common(10)],
+        # URL 热度榜 Top 20：探针口径带标题和访客数，日志口径只有路径和次数
+        "hot_urls": _hot_urls(cur, probe, source),
     }

@@ -2121,6 +2121,19 @@ async function renderReport() {
       </table>
     </div>
 
+    <div class="card" style="margin-top:14px">
+      <div class="card-head"><div class="card-title">URL 热度榜 Top 20</div>
+        <span class="stat-foot">${useProbe ? '探针口径 · 访客按访客 ID 去重' : '日志口径 · 只数被请求的路径，访客数要开探针才有'}</span></div>
+      <table class="table rp-hot">
+        <thead><tr><th style="width:56px">#</th><th>URL / 页面标题</th><th class="num" style="width:100px">浏览</th>${useProbe ? '<th class="num" style="width:100px">访客</th>' : ''}<th class="num" style="width:100px">占比</th></tr></thead>
+        <tbody>${(d.hot_urls || []).map((r, i) => `<tr>
+          <td class="mono rp-rank ${i < 3 ? 'top' : ''}">${r.rank}</td>
+          <td><div class="mono rp-url">${esc(r.path)}</div>${r.title ? `<div class="rp-title">${esc(r.title)}</div>` : ''}</td>
+          <td class="num">${fmtN(r.pv)}</td>${useProbe ? `<td class="num">${r.uv ? fmtN(r.uv) : '—'}</td>` : ''}<td class="num">${r.pct}%</td>
+        </tr>`).join('') || `<tr><td colspan="${useProbe ? 5 : 4}" class="rp-empty">暂无访问</td></tr>`}</tbody>
+      </table>
+    </div>
+
     <div class="rp-grid2" style="margin-top:14px">
       <div class="card">
         <div class="card-head"><div class="card-title">设备与浏览器</div></div>

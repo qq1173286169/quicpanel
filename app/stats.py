@@ -162,7 +162,7 @@ async def build(site: str, hours: int = 24) -> dict:
     async with aiosqlite.connect(DB_FILE) as db:
         db.row_factory = aiosqlite.Row
         rows = await db.execute_fetchall(
-            "SELECT ts,ev,vid,sid,ip,path,ref,dev,br,dur FROM stat_hits "
+            "SELECT ts,ev,vid,sid,ip,path,ref,dev,br,dur,title FROM stat_hits "
             "WHERE site=? AND ts>=?", (site, since))
         total_all = (await db.execute_fetchall(
             "SELECT COUNT(*) c FROM stat_hits WHERE site=?", (site,)))[0]["c"]
@@ -179,6 +179,8 @@ async def build(site: str, hours: int = 24) -> dict:
     visitors: Counter = Counter()
     vip: dict[str, str] = {}
     vdev: dict[str, str] = {}
+    pvid: dict[str, set] = {}
+    ptitles: dict[str, Counter] = {}
     durs: dict[str, int] = {}
     bucket = 3600 if hours <= 24 else (6 * 3600 if hours <= 168 else 86400)
     series: dict[int, dict] = defaultdict(lambda: {"pv": 0, "v": set()})
@@ -201,7 +203,11 @@ async def build(site: str, hours: int = 24) -> dict:
         s = sessions.setdefault(sid, {"pv": 0, "ips": set()})
         s["pv"] += 1
         s["ips"].add(r["ip"] or "")
-        pages[r["path"] or "/"] += 1
+        _p = r["path"] or "/"
+        pages[_p] += 1
+        pvid.setdefault(_p, set()).add(vid)
+        if r["title"]:
+            ptitles.setdefault(_p, Counter())[str(r["title"])[:80]] += 1
         sources[classify(_host(r["ref"] or ""))] += 1
         devs[r["dev"] or "unknown"] += 1
         brs[r["br"] or "unknown"] += 1
@@ -236,6 +242,10 @@ async def build(site: str, hours: int = 24) -> dict:
                     for k, n in devs.most_common()],
         "browsers": [{"name": k, "pv": n, "pct": _pct(n, pv)} for k, n in brs.most_common(6)],
         "top_pages": [{"path": p, "pv": n, "pct": _pct(n, pv)} for p, n in pages.most_common(10)],
+        # URL 热度榜：路径 + 页面标题 + 访客数（同一访客反复看只算一个访客）
+        "hot_pages": [{"path": p, "title": (ptitles.get(p).most_common(1)[0][0] if ptitles.get(p) else ""),
+                       "pv": n, "uv": len(pvid.get(p) or ()), "pct": _pct(n, pv)}
+                      for p, n in pages.most_common(20)],
         "visitors": top_v,
     }
 

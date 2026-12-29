@@ -342,3 +342,12 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
 .rp-kpi .k .d{font-size:11px;margin-top:4px;color:#5d6f6a}
 .rp-kpi .k .d.up{color:#35e0a1}
 .rp-kpi .k .d.down{color:#ff7b72}
+
+/* ---- URL 热度榜 ---- */
+.rp-hot .rp-rank{color:#5d6f6a;font-weight:600}
+.rp-hot .rp-rank.top{color:#35e0a1}
+.rp-hot .rp-url{font-size:13px;color:#dcf3ea;word-break:break-all}
+.rp-hot .rp-title{font-size:11px;color:#6d837c;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:640px}
+.rp-hot tbody tr:hover{background:rgba(53,224,161,.04)}
+.rp-hot .num{text-align:right;font-variant-numeric:tabular-nums}
+.rp-hot td:nth-child(2){padding-right:24px}

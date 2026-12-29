@@ -2,15 +2,13 @@
   "channel": "stable",
   "published": "2026-12-29",
   "panel": {
-    "version": "1.6.0",
-    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.6.0/quicpanel-1.6.0.tar.gz",
+    "version": "1.6.1",
+    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.6.1/quicpanel-1.6.1.tar.gz",
     "sha256": "",
     "notes": [
-      "新增网站监控报表：PV/UV/会话/跳出率/平均停留、每小时趋势、流量来路、Top IP、设备与浏览器、热门页面、状态码，报表入口在顶栏标题左侧",
-      "新增前端统计探针：nginx 自动向站点 HTML 注入 /__qp_stat.js，浏览器端上报，爬虫不执行 JS 天然排除；探针覆盖率不足时自动回退日志口径并说明原因",
-      "新增 IP 属地：接第三方开放接口（ip-api / api.ip.sb / 自定义模板），按 IP 缓存 12 小时可调，内网 IP 直接标注不查询",
-      "新增扫码登录与 API 令牌：手机扫码确认即可登录面板，App 用 Authorization: Bearer 走 API 模式（不依赖 cookie）",
-      "修复 /api/stats 读取探针配置的 await 错误；PHP 站的 .html 页面也会注入探针"
+      "新增 URL 热度榜 Top 20：路径 + 页面标题 + 浏览 + 访客（探针口径按访客 ID 去重）+ 占比，前三名高亮",
+      "探针记录页面标题，日志口径下也能把标题回填到榜单里；不开探针就只显示浏览与占比，并说明原因",
+      "修正 /api/report 在探针表缺 title 列时的 IndexError"
     ]
   },
   "components": {
