@@ -78,7 +78,19 @@ async def revoke_session(token: str) -> None:
     await store.execute("DELETE FROM sessions WHERE token=?", (token,))
 
 
-async def current_user(token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None) -> str:
+async def current_user(token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+                       authorization: Annotated[str | None, Header()] = None) -> str:
+    """两条认证通道，随便走哪条：
+
+    · Cookie 会话（网页端，12 小时）
+    · `Authorization: Bearer qp_xxx`（App / 脚本，长期令牌，页面「扫码登录」可签发）
+    """
+    if authorization and authorization.lower().startswith("bearer "):
+        from . import qrlogin          # 避免循环导入
+        user = await qrlogin.check_token(authorization.split(None, 1)[1].strip())
+        if user:
+            return user
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "API 令牌无效或已被吊销")
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "未登录")
     row = await store.one("SELECT * FROM sessions WHERE token=?", (token,))

@@ -10,12 +10,15 @@ HTTP/3 要点（nginx 1.25.0+ 官方文档）
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
+import sqlite3
+import time
 from pathlib import Path
 
-from . import core, store, versions
-from .core import NGINX_CONF, WWWLOGS, sh, write_file
+from . import core, panelcfg, store, versions
+from .core import DB_FILE, NGINX_CONF, WWWLOGS, sh, write_file
 
 CONF_D = NGINX_CONF / "conf.d"
 GLOBAL_CONF = CONF_D / "00-quicpanel-global.conf"
@@ -81,6 +84,73 @@ location / {
 
 # 兼容旧引用
 REWRITES = {k: v["rules"] for k, v in REWRITE_PRESETS.items()}
+
+# ------------------------------------------------------------------ 统计探针
+_STAT_CACHE: dict = {"ts": 0.0, "cfg": {}}
+
+
+def stat_cfg(force: bool = False) -> dict:
+    """探针配置（settings.stats）。nginx_mgr 是同步渲染，这里直接短查询一下，带 5 秒缓存。"""
+    now = time.time()
+    if not force and now - _STAT_CACHE["ts"] < 5 and _STAT_CACHE["cfg"]:
+        return _STAT_CACHE["cfg"]
+    cfg: dict = {"enabled": True, "sites": {}}
+    try:
+        with sqlite3.connect(DB_FILE) as db:
+            row = db.execute("SELECT value FROM settings WHERE key='stats'").fetchone()
+        if row and row[0]:
+            data = json.loads(row[0]) or {}
+            cfg.update({k: v for k, v in data.items() if k in ("enabled", "sites", "inject")})
+    except Exception:  # noqa: BLE001
+        pass
+    _STAT_CACHE.update(ts=now, cfg=cfg)
+    return cfg
+
+
+def stat_enabled(site: dict) -> bool:
+    cfg = stat_cfg()
+    if not cfg.get("enabled", True):
+        return False
+    return bool((cfg.get("sites") or {}).get(slug(site["name"]), {}).get("on", True))
+
+
+def _panel_base() -> str:
+    cfg = panelcfg.load()
+    scheme = "https" if cfg.get("https") else "http"
+    return f"{scheme}://127.0.0.1:{int(cfg.get('port') or 8888)}"
+
+
+def _stat_locs(site: dict) -> str:
+    """探针的两个入口：同源、免登录，走站点自己的域名，不受面板安全入口影响。"""
+    if not stat_enabled(site):
+        return ""
+    base = _panel_base()
+    ssl_extra = "        proxy_ssl_verify off;\n" if base.startswith("https") else ""
+    return f"""    # ---- 访问统计探针（QuicPanel 前端上报，比日志准）----
+    location = /__qp_stat.js {{
+        proxy_pass {base}/__qp_stat.js;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+{ssl_extra}        expires 10m;
+        access_log off;
+    }}
+    location = /__qp_stat/hit {{
+        proxy_pass {base}/api/stat/hit?site={slug(site['name'])};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+{ssl_extra}        access_log off;
+    }}
+"""
+
+
+STAT_SUB = """        # 探针注入：HTML 不能 gzip，否则 sub_filter 不生效
+        gzip off;
+        # 只往 </head> 前插一次，避免同一页被注入两遍（脚本会执行两次、PV 翻倍）
+        sub_filter '</head>' '<script src="/__qp_stat.js" defer></script></head>';
+        sub_filter_once on;"""
+
 
 REWRITE_DIR = CONF_D / "rewrite"
 
@@ -196,7 +266,8 @@ server {{
     location ~ /\\.(?!well-known) {{
         deny all;
     }}
-{body}
+
+{stat_locs}{body}
 }}
 """
 
@@ -243,10 +314,18 @@ def ensure_global() -> None:
 
 
 # ------------------------------------------------------------------ 站点渲染
-def _php_body(site: dict) -> str:
+def _php_body(site: dict, stat: bool = False) -> str:
     ver = site.get("php_version") or "8.6"
     sock = f"/run/php/qp-{slug(site['name'])}-{ver}.sock"
-    return f"""    # ---- PHP-FPM（站点独立进程池，互不影响）----
+    stat_block = ("\n" + STAT_SUB + "\n") if stat else ""
+    stat_html = f"""    # 纯 HTML 页面也注入探针（PHP 站里 .html 不走 FPM）
+    location ~* \\.html?$ {{
+        @@WAF_CHAIN@@
+{STAT_SUB}
+        try_files $uri =404;
+    }}
+""" if stat else ""
+    return stat_html + f"""    # ---- PHP-FPM（站点独立进程池，互不影响）----
     location ~ [^/]\\.php(/|$) {{
         @@WAF_CHAIN@@
         fastcgi_pass unix:{sock};
@@ -258,13 +337,15 @@ def _php_body(site: dict) -> str:
         fastcgi_param HTTPS           $https if_not_empty;
         fastcgi_read_timeout 300s;
         fastcgi_buffer_size 128k;
-        fastcgi_buffers 8 128k;
+        fastcgi_buffers 8 128k;{stat_block}
     }}
 """
 
 
-def _proxy_body(site: dict) -> str:
+def _proxy_body(site: dict, stat: bool = False) -> str:
     target = (site.get("proxy_pass") or "http://127.0.0.1:3000").rstrip("/")
+    stat_block = ("\n" + STAT_SUB + "\n") if stat else ""
+    enc = '        proxy_set_header Accept-Encoding "";   # 上游别压缩，sub_filter 才能注入\n' if stat else ""
     return f"""    # ---- 反向代理 ----
     location / {{
         @@WAF_CHAIN@@
@@ -278,12 +359,20 @@ def _proxy_body(site: dict) -> str:
         proxy_set_header Connection        $connection_upgrade;
         proxy_read_timeout 300s;
         proxy_buffering off;
+{enc}{stat_block}
     }}
 """
 
 
-def _static_body(site: dict) -> str:
-    return """    location / {
+def _static_body(site: dict, stat: bool = False) -> str:
+    html_loc = "" if not stat else f"""    # HTML 走这里：关 gzip 才能注入探针
+    location ~* \\.html?$ {{
+        @@WAF_CHAIN@@
+{STAT_SUB}
+        try_files $uri =404;
+    }}
+"""
+    return html_loc + """    location / {
         @@WAF_CHAIN@@
         try_files $uri $uri/ /index.html;
     }
@@ -313,8 +402,9 @@ def render(site: dict, quic_owner: bool = False) -> str:
                   if site.get("force_https")
                   else f"    # 伪静态（独立文件，可在面板里编辑）\n    include {rw_path};")
 
+    stat_on = stat_enabled(site)
     body = {"php": _php_body, "proxy": _proxy_body, "static": _static_body}.get(
-        site.get("kind") or "php", _php_body)(site)
+        site.get("kind") or "php", _php_body)(site, stat_on)
     # WAF 判定链必须放在 location 里：放在 server 层时，nginx 的 if + error_page
     # 不会渲染自定义错误页（内部跳转会再次进入 if 判定），实测只有 location 层才稳。
     chain = str(NGINX_CONF / "conf.d" / "waf" / f"chain-{slug(site['name'])}.conf")
@@ -332,6 +422,7 @@ def render(site: dict, quic_owner: bool = False) -> str:
         force_https=force,
         rewrite_include=rw_path,
         waf_include=str(NGINX_CONF / "conf.d" / "waf" / f"site-{slug(site['name'])}.conf"),
+        stat_locs=_stat_locs(site),
         rewrite_80=rewrite_80,
         quic_listen=listen,
         http3_head=head,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import json
 import shutil
 import subprocess
 import time
@@ -12,8 +13,8 @@ from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Reques
 from pydantic import BaseModel, Field
 
 from . import (appbuild, cert_mgr, core, cron_mgr, files_mgr, mysql_mgr, nginx_mgr, optimize,
-               panelcfg, php_mgr, redis_mgr, security, store, sysinfo, tasks, updater, versions,
-               waf)
+               panelcfg, php_mgr, qrlogin, redis_mgr, report, security, stats, store, sysinfo,
+               tasks, updater, versions, waf)
 from .core import PANEL_DIR, WWWROOT, sh
 
 router = APIRouter(prefix="/api")
@@ -1495,3 +1496,180 @@ async def waf_test(body: WafSiteBody, user: str = auth):
                 live.append({"name": sample["name"], "status": code})
     return {"results": results, "live": live,
             "note": "演示模式只做正则匹配，不发真实请求" if core.DEMO else "已对 127.0.0.1 按 Host 头实测"}
+
+
+# ================================================================== 监控报表 / 探针
+class ReportGeoBody(BaseModel):
+    enabled: bool | None = None
+    provider: str | None = None
+    custom_url: str | None = None
+    ttl_hours: int | None = None
+
+
+class StatCfgBody(BaseModel):
+    enabled: bool | None = None
+    site: str | None = None
+    on: bool | None = None
+
+
+@router.post("/stat/hit")
+async def stat_hit(request: Request):
+    """探针上报入口：免登录（站点前端匿名上报），按 IP 限流 + 2 秒去重。
+
+    nginx 反代时会把 ?site=<slug> 固定带上，所以前端不用自己知道站点名。
+    """
+    ip = security.client_ip(request)
+    if stats.too_fast(ip, limit=300, window=60):
+        return {"ok": False, "skip": "rate"}
+    site = (request.query_params.get("site") or "").strip()[:64]
+    if not site:
+        return {"ok": False, "skip": "no-site"}
+    raw = await request.body()
+    try:
+        payload = json.loads(raw or b"{}")
+        if not isinstance(payload, dict):
+            payload = {}
+    except Exception:  # noqa: BLE001
+        payload = {}
+    return await stats.collect(payload, site, ip, request.headers.get("user-agent", ""))
+
+
+@router.get("/report")
+async def report_view(site: str = Query(...), hours: int = Query(24), user: str = auth):
+    """站点监控报表：探针数据（准） + 日志数据（兜底/安全侧）。"""
+    if not await store.one("SELECT name FROM sites WHERE name=?", (site,)):
+        raise HTTPException(404, "站点不存在")
+    return await report.build(site, hours)
+
+
+@router.get("/report/geo")
+async def report_geo_get(user: str = auth):
+    cfg = await report.geo_cfg()
+    return {"conf": cfg, "cache": await report.cache_stats(),
+            "probe": await report.geo_probe(cfg)}
+
+
+@router.post("/report/geo")
+async def report_geo_set(body: ReportGeoBody, user: str = auth):
+    cfg = await report.save_geo_cfg(body.model_dump(exclude_none=True))
+    return {"ok": True, "conf": cfg, "probe": await report.geo_probe(cfg)}
+
+
+@router.post("/report/geo/purge")
+async def report_geo_purge(user: str = auth):
+    return {"ok": True, "removed": await report.purge_cache()}
+
+
+@router.get("/stats")
+async def stats_get(user: str = auth):
+    """探针开关状态 + 各站探针数据量。"""
+    cfg = nginx_mgr.stat_cfg()
+    sites = await store.list_sites()
+    out = []
+    for s in sites:
+        slug = nginx_mgr.slug(s["name"])
+        on = bool((cfg.get("sites") or {}).get(slug, {}).get("on", True))
+        cnt = await stats.count(slug)
+        out.append({"name": s["name"], "slug": slug, "on": on, "enabled": bool(s.get("enabled")),
+                    "hits": cnt["hits"], "last": cnt["last"]})
+    return {"conf": {"enabled": cfg.get("enabled", True)}, "sites": out,
+            "script": "/__qp_stat.js", "endpoint": "/__qp_stat/hit"}
+
+
+@router.post("/stats")
+async def stats_set(body: StatCfgBody, user: str = auth):
+    cfg = nginx_mgr.stat_cfg()
+    if body.enabled is not None:
+        cfg["enabled"] = bool(body.enabled)
+    if body.site is not None and body.on is not None:
+        sites = dict(cfg.get("sites") or {})
+        sites[nginx_mgr.slug(body.site)] = {"on": bool(body.on)}
+        cfg["sites"] = sites
+    await store.set_setting("stats", json.dumps(cfg, ensure_ascii=False))
+    nginx_mgr.stat_cfg(force=True)
+    res = nginx_mgr.apply_all()
+    return {"ok": res.ok, "output": res.text[-600:]}
+
+
+@router.post("/stats/purge")
+async def stats_purge(body: dict = Body(default={}), user: str = auth):
+    return {"ok": True, "removed": await stats.purge(body.get("site"))}
+
+
+# ================================================================== 扫码登录 / API 令牌
+class QrConfirmBody(BaseModel):
+    id: str
+    k: str
+    api: bool = False
+    username: str | None = None
+    password: str | None = None
+
+
+def _panel_base(request: Request) -> str:
+    cfg = panelcfg.load()
+    scheme = "https" if cfg.get("https") else request.url.scheme
+    entry = (cfg.get("entry") or "").strip("/")
+    port = cfg.get("port") or 8888
+    host = request.headers.get("host") or f"127.0.0.1:{port}"
+    base = f"{scheme}://{host}"
+    return f"{base}/{entry}" if entry else base
+
+
+@router.get("/qr/new")
+async def qr_new(request: Request):
+    """公开接口：登录页要拿二维码，所以不要求登录；按 IP 限流。"""
+    ip = security.client_ip(request)
+    if stats.too_fast("qr:" + ip, limit=30, window=60):
+        raise HTTPException(429, "请求太频繁，稍后再试")
+    return await qrlogin.new(_panel_base(request))
+
+
+@router.get("/qr/poll")
+async def qr_poll(response: Response, id: str = Query(...), k: str = Query(...)):
+    info = await qrlogin.poll(id, k)
+    if info.get("status") == "approved":
+        token = await security.create_session(info["user"], "qr-login", "扫码登录")
+        response.set_cookie(security.SESSION_COOKIE, token, httponly=True, samesite="strict",
+                            max_age=security.SESSION_TTL, path="/")
+        await store.audit("login-qr", "", info["user"])
+        return {"status": "approved", "user": info["user"]}
+    return info
+
+
+@router.post("/qr/confirm")
+async def qr_confirm(body: QrConfirmBody, request: Request):
+    """手机端确认：带账号口令可直接确认；不带的话必须是已登录的浏览器。"""
+    ip = security.client_ip(request)
+    user = None
+    if body.username and body.password:
+        security.check_rate_limit(ip, body.username)
+        row = await store.one("SELECT * FROM users WHERE username=?", (body.username,))
+        if row and security.verify_password(body.password, row["pass_hash"]):
+            security.clear_failures(ip, body.username)
+            user = row["username"]
+        else:
+            security.note_failure(ip, body.username)
+            raise HTTPException(401, "用户名或口令不对")
+    else:
+        try:
+            user = await security.current_user(
+                request.cookies.get(security.SESSION_COOKIE), request.headers.get("authorization"))
+        except HTTPException:
+            raise HTTPException(401, "请先登录，或带上账号口令确认")
+    res = await qrlogin.confirm(body.id, body.k, user, ip, request.headers.get("user-agent", ""),
+                                api=bool(body.api))
+    if res.get("ok"):
+        await store.audit("qr-confirm", "", user, ip)
+    return res
+
+
+@router.get("/tokens")
+async def tokens_list(user: str = auth):
+    return {"items": await qrlogin.list_tokens()}
+
+
+@router.post("/tokens/revoke")
+async def tokens_revoke(body: dict = Body(default={}), user: str = auth):
+    if body.get("all"):
+        return {"ok": True, "removed": await qrlogin.revoke_all()}
+    return {"ok": await qrlogin.revoke_token(str(body.get("token") or ""))}

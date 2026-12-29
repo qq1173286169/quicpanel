@@ -9,10 +9,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, cert_mgr, core, nginx_mgr, panelcfg, security, store, updater, waf
+from . import (__version__, cert_mgr, core, nginx_mgr, panelcfg, qrlogin, security, stats,
+               store, updater, waf)
 from .api import router
 from .core import LOG_DIR, PANEL_DIR, ensure_dirs
 
@@ -92,6 +93,9 @@ async def entry_guard(request: Request, call_next):
             request.scope["path"] = "/"          # 交给下面的 SPA 路由渲染首页
         elif path == "/api" or path.startswith("/api/") or path.startswith("/static/"):
             pass
+        elif path.startswith("/__qp_stat") or path.startswith("/qr/"):
+            # 探针脚本/上报、手机扫码确认页：站点域名会反代进来，不能被安全入口挡掉
+            pass
         else:
             return JSONResponse(status_code=404, content={"detail": "Not Found"})
     return await call_next(request)
@@ -104,6 +108,23 @@ if WEB_DIR.exists():
 @app.get("/api/health")
 async def health():
     return {"ok": True, "version": __version__, "uptime": int(time.time() - BOOT), "demo": core.DEMO}
+
+
+@app.get("/__qp_stat.js")
+async def stat_script():
+    """站点通过 /__qp_stat.js 拉到这个探针（nginx 反代 + sub_filter 注入）。"""
+    return Response(stats.PROBE_JS, media_type="application/javascript; charset=utf-8",
+                    headers={"Cache-Control": "public, max-age=600"})
+
+
+@app.get("/qr/{qid}")
+async def qr_page(qid: str, k: str = ""):
+    """手机扫码后落到这里：确认登录（网页）或换一个 API 令牌（App）。"""
+    row = await qrlogin.peek(qid)
+    if not row:
+        return HTMLResponse("<meta charset='utf-8'><p style='font:16px sans-serif;padding:40px'>"
+                            "二维码不存在或已过期，请在面板登录页重新生成。</p>", status_code=404)
+    return HTMLResponse(qrlogin.page(qid, k))
 
 
 @app.get("/")

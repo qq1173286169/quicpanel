@@ -169,6 +169,40 @@ check "限速页预览 429" "$($CURL -b "$JAR" "$BASE/api/waf/preview?kind=429")
 echo "== 任务"
 check "GET /api/tasks" "$($CURL -b "$JAR" "$BASE/api/tasks")" '"tasks"'
 
+
+echo
+echo "== 监控报表"
+check "GET /api/report" "$($CURL -b "$JAR" "$BASE/api/report?site=blog&hours=24")" '"accuracy"'
+check "报表有 KPI" "$($CURL -b "$JAR" "$BASE/api/report?site=blog&hours=24")" '"kpi"'
+check "报表有来源分类" "$($CURL -b "$JAR" "$BASE/api/report?site=blog&hours=24")" '"搜索引擎"'
+check "报表有不存在的站点 404" "$($CURL -b "$JAR" -o /dev/null -w '%{http_code}' "$BASE/api/report?site=nope&hours=24")" '404'
+check "GET /api/report/geo" "$($CURL -b "$JAR" "$BASE/api/report/geo")" '"provider"'
+check "POST /api/report/geo 存 12h 缓存" "$($CURL -b "$JAR" -X POST "$BASE/api/report/geo" \
+    -H 'Content-Type: application/json' -H "$H" -d '{"provider":"ip-api","ttl_hours":12}')" '"ok"'
+check "GET /api/stats 探针状态" "$($CURL -b "$JAR" "$BASE/api/stats")" '"sites"'
+check "POST /api/stats 关探针" "$($CURL -b "$JAR" -X POST "$BASE/api/stats" \
+    -H 'Content-Type: application/json' -H "$H" -d '{"site":"blog","on":false}')" '"ok"'
+check "POST /api/stats 开探针" "$($CURL -b "$JAR" -X POST "$BASE/api/stats" \
+    -H 'Content-Type: application/json' -H "$H" -d '{"site":"blog","on":true}')" '"ok"'
+check "探针脚本可以公开取" "$($CURL "$BASE/__qp_stat.js")" '__qp_stat'
+check "探针上报接口免登录" "$($CURL -X POST "$BASE/api/stat/hit?site=blog" \
+    -H 'Content-Type: application/json' -d '{"e":"pv","vid":"smoke","sid":"s","path":"/smoke"}')" '"ok"'
+check "清空探针数据" "$($CURL -b "$JAR" -X POST "$BASE/api/stats/purge" \
+    -H 'Content-Type: application/json' -H "$H" -d '{"site":"blog"}')" '"ok"'
+
+echo "== 扫码登录 / API 令牌"
+QR="$($CURL "$BASE/api/qr/new")"
+check "GET /api/qr/new 出码" "$QR" '"svg"'
+QID="$(printf '%s' "$QR" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+QK="$(printf '%s' "$QR" | sed -n 's/.*"secret":"\([^"]*\)".*/\1/p')"
+check "手机确认页可打开" "$($CURL -o /dev/null -w '%{http_code}' "$BASE/qr/$QID?k=$QK")" '200'
+check "扫码确认（App 模式）" "$($CURL -X POST "$BASE/api/qr/confirm" \
+    -H 'Content-Type: application/json' -H "$H" \
+    -d "{\"id\":\"$QID\",\"k\":\"$QK\",\"api\":true,\"username\":\"admin\",\"password\":\"$PASS\"}")" '"token"'
+check "轮询已确认" "$($CURL "$BASE/api/qr/poll?id=$QID&k=$QK")" '"approved"'
+check "列表里有令牌" "$($CURL -b "$JAR" "$BASE/api/tokens")" '"items"'
+check "错误令牌被拒" "$($CURL -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer qp_bogus' "$BASE/api/sites")" '401'
+
 rm -f "$JAR" /tmp/_qp_login
 echo
 printf '通过 %d / %d\n' "$pass" "$((pass+fail))"

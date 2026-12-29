@@ -29,7 +29,16 @@
     </div>
     <div class="login-err" id="login-err"></div>
     <button class="btn primary block" type="submit">登录</button>
+    <div class="lg-tabs">
+      <button type="button" class="lg-tab on" data-lg="pwd">口令登录</button>
+      <button type="button" class="lg-tab" data-lg="qr">扫码登录</button>
+    </div>
   </form>
+  <div class="lg-qr" id="lg-qr" hidden>
+    <img id="qr-img" alt="登录二维码">
+    <div class="lg-qr-tip" id="qr-tip">用手机扫码，确认后这台电脑自动登录</div>
+    <button class="btn sm ghost" id="qr-refresh" type="button">刷新二维码</button>
+  </div>
 </div>
 
 <!-- 主体 -->
@@ -39,7 +48,7 @@
       <div class="brand-mark">Q</div>
       <div>
         <div class="brand-name">QuicPanel</div>
-        <div class="brand-sub" id="brand-ver">v1.5.0</div>
+        <div class="brand-sub" id="brand-ver">v1.6.0</div>
       </div>
     </div>
     <nav id="nav"></nav>
@@ -53,6 +62,13 @@
   <div class="main">
     <header class="topbar">
       <button class="btn sm menu-btn" onclick="document.getElementById('sidebar').classList.toggle('open')">☰</button>
+      <button class="hdr-report" id="hdr-report" title="打开监控报表">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19V5M4 19h16"/><path d="M8 15l3.5-4 3 2.5L20 7"/>
+        </svg>
+        <span>报表</span>
+      </button>
       <h1 id="page-title">概览</h1>
       <span class="sub" id="page-sub"></span>
       <div class="top-right">

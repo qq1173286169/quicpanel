@@ -208,6 +208,47 @@ $('#btn-logout').onclick = async () => {
   showLogin();
 };
 
+/* ------------------------------------------------------------- 扫码登录 */
+let qrTimer = null, qrCtx = null;
+function stopQr() {
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+  if (qrCtx) { clearInterval(qrCtx); qrCtx = null; }
+}
+async function startQr() {
+  stopQr();
+  $('#qr-tip').textContent = '正在生成二维码…';
+  try {
+    const d = await api('/qr/new');
+    if (!d.svg) { $('#qr-tip').textContent = '服务端没装 segno，装一下依赖再试'; return; }
+    $('#qr-img').src = d.svg;
+    let left = d.ttl;
+    $('#qr-tip').textContent = `手机扫码确认 · ${left} 秒内有效`;
+    qrTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) { $('#qr-tip').textContent = '二维码已过期，点「刷新二维码」'; stopQr(); return; }
+      $('#qr-tip').textContent = `手机扫码确认 · ${left} 秒内有效`;
+    }, 1000);
+    qrCtx = setInterval(async () => {
+      try {
+        const r = await api(`/qr/poll?id=${encodeURIComponent(d.id)}&k=${encodeURIComponent(d.secret)}`);
+        if (r.status === 'approved') { stopQr(); await boot(); }
+        else if (r.status === 'expired' || r.status === 'gone') { stopQr(); $('#qr-tip').textContent = '二维码已过期，点「刷新二维码」'; }
+      } catch (e) { /* 轮询失败不打断 */ }
+    }, 1800);
+  } catch (e) {
+    $('#qr-tip').textContent = '生成失败：' + e.message;
+  }
+}
+$$('.lg-tab').forEach(b => b.onclick = () => {
+  $$('.lg-tab').forEach(x => x.classList.toggle('on', x === b));
+  const qr = b.dataset.lg === 'qr';
+  $('#lg-qr').hidden = !qr;
+  $('#login-form').querySelectorAll('.field, button.block').forEach(el => el.style.display = qr ? 'none' : '');
+  if (qr) startQr(); else stopQr();
+});
+if ($('#qr-refresh')) $('#qr-refresh').onclick = startQr;
+if ($('#hdr-report')) $('#hdr-report').onclick = () => { location.hash = 'report'; };
+
 /* ------------------------------------------------------------------ 框架 */
 function renderNav() {
   $('#nav').innerHTML = NAV.map(n =>
@@ -264,6 +305,7 @@ const TITLES = {
   optimize: ['优化', 'Nginx / PHP / MySQL / 内核'],
   updates: ['更新', '面板与组件版本'],
   settings: ['设置', '安全与更新源'],
+  report: ['监控报表', '流量来路 · IP 统计 · 属地'],
 };
 
 async function route() {
@@ -1953,3 +1995,226 @@ VIEWS.waf = async () => {
     showLogin();
   }
 })();
+
+/* ------------------------------------------------------------------ 监控报表 */
+const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : String(n ?? 0);
+const fmtDur = s => !s ? '—' : (s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒');
+const fmtTime = t => t ? new Date(t * 1000).toLocaleString('zh-CN', { hour12: false }).slice(5) : '—';
+
+function sparkChart(series, keyPv = 'pv', keyUv = 'uv') {
+  const w = 1000, h = 180, bt = 12, bb = 22;
+  const n = series.length || 1;
+  const max = Math.max(1, ...series.map(s => s[keyPv] || 0));
+  const X = i => (n <= 1 ? 0 : (i * w) / (n - 1));
+  const Y = v => h - bb - (v / max) * (h - bt - bb);
+  const pvPts = series.map((s, i) => `${X(i).toFixed(1)},${Y(s[keyPv] || 0).toFixed(1)}`).join(' ');
+  const uvPts = series.map((s, i) => `${X(i).toFixed(1)},${Y(s[keyUv] || 0).toFixed(1)}`).join(' ');
+  const area = `M0,${h - bb} L${pvPts.replace(/ /g, ' L')} L${w},${h - bb} Z`;
+  const ticks = [0, 0.5, 1].map(f => `<text x="2" y="${(Y(max * f) + 4).toFixed(0)}" fill="#5d6f6a" font-size="11">${fmtN(Math.round(max * f))}</text>`).join('');
+  const step = Math.max(1, Math.floor(n / 6));
+  const xlab = series.map((s, i) => (i % step === 0 || i === n - 1)
+    ? `<text x="${X(i).toFixed(0)}" y="${h - 4}" fill="#5d6f6a" font-size="11" text-anchor="middle">${new Date(s.t * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}</text>`
+    : '').join('');
+  return `<svg class="rp-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    <defs><linearGradient id="rpGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#35e0a1" stop-opacity=".38"/>
+      <stop offset="100%" stop-color="#35e0a1" stop-opacity="0"/>
+    </linearGradient></defs>
+    ${ticks}
+    <path d="${area}" fill="url(#rpGrad)"/>
+    <polyline points="${pvPts}" fill="none" stroke="#35e0a1" stroke-width="2"/>
+    <polyline points="${uvPts}" fill="none" stroke="#7aa7ff" stroke-width="1.6" stroke-dasharray="5 4"/>
+    ${xlab}
+  </svg>`;
+}
+
+const barRows = (items, labelKey = 'label', valKey = 'pv', nameKey = 'name') => items.length
+  ? items.map(it => {
+      const label = esc(it[labelKey] ?? it[nameKey] ?? '');
+      const pct = it.pct ?? 0;
+      return `<div class="rp-bar-row"><span>${label}</span>
+        <span class="rp-bar-track"><span class="rp-bar-fill" style="width:${Math.max(2, pct)}%"></span></span>
+        <span class="rp-bar-val">${fmtN(it[valKey])} · ${pct}%</span></div>`;
+    }).join('')
+  : '<div class="rp-empty">暂无数据</div>';
+
+VIEWS.report = async () => {
+  const sites = (await api('/sites')).sites || [];
+  if (!sites.length) { $('#view').innerHTML = '<div class="empty">还没有站点，先去「网站」建一个</div>'; return; }
+  state.rpList = sites;
+  state.rpSite = state.rpSite || sites[0].name;
+  state.rpHours = state.rpHours || 24;
+  await renderReport();
+};
+
+async function renderReport() {
+  const sel = state.rpSite, hours = state.rpHours;
+  const d = await api(`/report?site=${encodeURIComponent(sel)}&hours=${hours}`);
+  const probe = d.probe || {}, acc = d.accuracy || {}, k = d.kpi || {};
+  const useProbe = (acc.source === 'probe');
+  const pv = useProbe ? probe.pv : k.pv;
+  const uv = useProbe ? probe.uv : k.uv;
+  const series = useProbe && probe.series && probe.series.length ? probe.series : d.series;
+  const geoConf = (d.geo && d.geo.conf) || {};
+  const cache = (d.geo && d.geo.cache) || {};
+  const sites = state.rpList && state.rpList.length ? state.rpList : (state.rpList = (await api('/sites')).sites || []);
+  const delta = (cur, prev) => {
+    if (!prev || prev < 30) return "";   // 上一周期样本太少，百分比没意义
+    const p = ((cur - prev) / prev) * 100;
+    const cls = p >= 0 ? 'up' : 'down';
+    return `<div class="d ${cls}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(1)}% 对比上期</div>`;
+  };
+
+  $('#view').innerHTML = `
+    <div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <select id="rp-site" class="rp-sel">${sites.map(s =>
+        `<option value="${esc(s.name)}" ${s.name === sel ? 'selected' : ''}>${esc(s.name)}${s.domains ? ' · ' + esc((s.domains || '').split(' ')[0]) : ''}</option>`).join('')}</select>
+      ${[24, 168, 720].map(h => `<button class="chip ${h === hours ? 'on' : ''}" data-rp="${h}">${h === 24 ? '近 24 小时' : h === 168 ? '近 7 天' : '近 30 天'}</button>`).join('')}
+      <span style="flex:1"></span>
+      <span class="badge ${useProbe ? '' : 'warn'}">${useProbe ? '探针口径 · 准'
+        : (acc.probe_pv ? `日志口径 · 探针覆盖 ${acc.cover_pct}%` : '日志口径 · 探针未收数')}</span>
+      <button class="btn sm ghost" id="rp-refresh">刷新</button>
+    </div>
+
+    <div class="rp-kpi" style="margin-top:14px">
+      <div class="k"><div class="v">${fmtN(pv)}</div><div class="l">浏览量 PV</div>${useProbe ? '' : delta(k.pv, k.pv_prev)}</div>
+      <div class="k"><div class="v">${fmtN(uv)}</div><div class="l">访客 UV（按访客 ID）</div>${useProbe ? '' : delta(k.uv, k.uv_prev)}</div>
+      <div class="k"><div class="v">${fmtN(useProbe ? probe.sessions : k.ips)}</div><div class="l">${useProbe ? '会话数' : '独立 IP'}</div></div>
+      <div class="k"><div class="v">${useProbe ? fmtDur(probe.avg_dur) : k.bytes_h}</div><div class="l">${useProbe ? '平均停留' : '流量'}</div></div>
+      <div class="k"><div class="v">${useProbe ? probe.bounce_pct + '%' : k.err_pct + '%'}</div><div class="l">${useProbe ? '跳出率' : '4xx/5xx 占比'}</div></div>
+      <div class="k"><div class="v">${useProbe ? acc.cover_pct + '%' : (k.bot_pct + '%')}</div><div class="l">${useProbe ? '探针覆盖率' : '爬虫占比'}</div></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-head"><div class="card-title">访问趋势</div>
+        <span class="stat-foot"><b style="color:#35e0a1">━</b> PV &nbsp; <b style="color:#7aa7ff">┅</b> UV</span></div>
+      ${series && series.length ? sparkChart(series) : '<div class="rp-empty">这段时间没有数据</div>'}
+      <div class="rp-note">${esc(acc.note || '')}</div>
+    </div>
+
+    <div class="rp-grid2" style="margin-top:14px">
+      <div class="card">
+        <div class="card-head"><div class="card-title">流量来路</div><span class="stat-foot">按 referer 归类</span></div>
+        <div class="rp-bars">${barRows(useProbe ? (probe.sources || []) : (d.sources || []))}</div>
+        <div class="rp-note" style="margin-top:12px">外链明细</div>
+        <table class="table" style="margin-top:6px"><tbody>
+          ${(d.referrers || []).slice(0, 8).map(r => `<tr><td>${esc(r.host)}</td><td style="text-align:right">${fmtN(r.pv)} · ${r.pct}%</td></tr>`).join('') || '<tr><td class="rp-empty">没有外部来源</td></tr>'}
+        </tbody></table>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title">访客属地</div>
+          <span class="stat-foot">${geoConf.provider === 'off' ? '已关闭' : esc(geoConf.provider || '')} · 缓存 ${cache.fresh || 0}/${cache.total || 0} 条 · ${cache.ttl_hours || 12}h</span></div>
+        <div class="rp-bars">${barRows((d.geo && d.geo.regions) || [])}</div>
+        <div class="rp-note">${(d.geo && d.geo.unknown) ? `还有 ${fmtN(d.geo.unknown)} 次访问没有属地（未查到或来自内网）` : '全部访问都已识别属地'}</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-head"><div class="card-title">IP 统计</div><span class="stat-foot">Top 12 · 属地按 IP 缓存 12 小时</span></div>
+      <table class="table">
+        <thead><tr><th>IP</th><th>次数</th><th>占比</th><th>属地</th><th>运营商</th><th>设备</th><th>最近</th></tr></thead>
+        <tbody>${(d.top_ips || []).map(r => `<tr>
+          <td class="mono">${esc(r.ip)}</td><td>${fmtN(r.pv)}</td><td>${r.pct}%</td>
+          <td>${esc(r.geo)} ${r.cached ? '<span class="rp-tag">缓存</span>' : ''}</td>
+          <td>${esc(r.isp || '—')}</td><td>${esc(r.device)}</td><td class="mono">${fmtTime(r.last)}</td>
+        </tr>`).join('') || '<tr><td colspan="7" class="rp-empty">暂无访问</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <div class="rp-grid2" style="margin-top:14px">
+      <div class="card">
+        <div class="card-head"><div class="card-title">设备与浏览器</div></div>
+        <div class="rp-bars">${barRows(useProbe ? (probe.devices || []) : (d.devices || []))}</div>
+        <div class="rp-note">浏览器</div>
+        <div class="rp-bars" style="margin-top:6px">${barRows(useProbe ? (probe.browsers || []) : (d.browsers || []), 'name', 'pv', 'name')}</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title">热门页面 / 爬虫</div></div>
+        <div class="rp-bars">${barRows(useProbe ? (probe.top_pages || []) : (d.top_paths || []), 'path', 'pv', 'path')}</div>
+        <div class="rp-note">爬虫（日志口径）</div>
+        <div class="rp-bars" style="margin-top:6px">${barRows(d.bots || [], 'name', 'pv', 'name')}</div>
+      </div>
+    </div>
+
+    <div class="rp-grid2" style="margin-top:14px">
+      <div class="card">
+        <div class="card-head"><div class="card-title">IP 属地接口</div>
+          <span class="stat-foot">第三方开放接口 · 缓存 12 小时</span></div>
+        <div class="field"><label>接口</label>
+          <select id="geo-provider">
+            <option value="ip-api" ${geoConf.provider === 'ip-api' ? 'selected' : ''}>ip-api.com（免费批量 100 个/请求，中文地名，默认）</option>
+            <option value="ip-sb" ${geoConf.provider === 'ip-sb' ? 'selected' : ''}>api.ip.sb（HTTPS，一次一个）</option>
+            <option value="custom" ${geoConf.provider === 'custom' ? 'selected' : ''}>自填 URL 模板</option>
+            <option value="off" ${geoConf.provider === 'off' ? 'selected' : ''}>关闭（只用内网判断）</option>
+          </select></div>
+        <div class="field"><label>URL 模板（{ip} 占位，选「自填」时用）</label>
+          <input id="geo-url" value="${esc(geoConf.custom_url || '')}" placeholder="https://ipapi.co/{ip}/json/"></div>
+        <div class="field"><label>缓存时长（小时，默认 12）</label>
+          <input id="geo-ttl" type="number" min="1" max="168" value="${geoConf.ttl_hours || 12}"></div>
+        <div class="card-actions">
+          <button class="btn primary sm" id="geo-save">保存并自测</button>
+          <button class="btn sm ghost" id="geo-test">只自测</button>
+          <button class="btn sm ghost" id="geo-purge">清空属地缓存</button>
+        </div>
+        <div class="rp-note" id="geo-out">缓存 ${cache.fresh || 0} 条有效 · ${cache.stale || 0} 条过期</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title">统计探针</div>
+          <span class="stat-foot">${d.probe && d.probe.on ? '已收到数据' : '还没收到数据'}</span></div>
+        <div class="rp-note">探针由 nginx 自动注入到站点的 HTML 里（<code>/__qp_stat.js</code>），
+          浏览器端上报，爬虫不发 JS，所以这里的数据天然是真人流量。
+          不想要就在下面关掉，或者只在部分站点开。</div>
+        <div class="rp-note" id="stat-sites" style="margin-top:10px">加载中…</div>
+        <div class="card-actions">
+          <button class="btn sm ghost" id="stat-purge">清空本站探针数据</button>
+        </div>
+      </div>
+    </div>`;
+
+  $('#rp-site').onchange = e => { state.rpSite = e.target.value; renderReport(); };
+  $$('[data-rp]').forEach(b => b.onclick = () => { state.rpHours = +b.dataset.rp; renderReport(); });
+  $('#rp-refresh').onclick = renderReport;
+
+  const geoOut = $('#geo-out');
+  const doTest = async (save) => {
+    geoOut.textContent = '测试中…';
+    const body = { provider: $('#geo-provider').value, custom_url: $('#geo-url').value.trim(), ttl_hours: +$('#geo-ttl').value || 12, enabled: true };
+    if (body.provider === 'off') body.enabled = false;
+    try {
+      const r = await api('/report/geo', { method: 'POST', body });
+      const p = r.probe || {};
+      geoOut.innerHTML = p.ok
+        ? `接口正常：${esc(p.sample)} → ${esc((p.result.country || '') + ' ' + (p.result.region || '') + ' ' + (p.result.city || ''))}（${p.ms}ms）`
+        : `接口没通：${esc(p.error || '未知错误')}`;
+      if (save) renderReport();
+    } catch (e) { geoOut.textContent = '保存失败：' + e.message; }
+  };
+  $('#geo-save').onclick = () => doTest(true);
+  $('#geo-test').onclick = () => doTest(false);
+  $('#geo-purge').onclick = async () => {
+    const r = await api('/report/geo/purge', { method: 'POST', body: {} });
+    toast(`已清掉 ${r.removed} 条属地缓存`, 'ok');
+    renderReport();
+  };
+  $('#stat-purge').onclick = async () => {
+    const r = await api('/stats/purge', { method: 'POST', body: { site: sel } });
+    toast(`已清掉 ${r.removed} 条探针数据`, 'ok');
+    renderReport();
+  };
+  api('/stats').then(st => {
+    state.rpSites = st.sites || [];
+    $('#stat-sites').innerHTML = (st.sites || []).map(s =>
+      `<div class="rp-bar-row" style="grid-template-columns:1fr auto auto;gap:8px">
+         <span>${esc(s.name)}</span>
+         <span class="rp-tag ${s.on ? '' : 'warn'}">${s.on ? '注入中' : '已关'}</span>
+         <button class="btn sm ghost" data-stat-toggle="${esc(s.name)}" data-on="${s.on ? 0 : 1}">${s.on ? '关闭' : '开启'}</button>
+       </div>`).join('');
+    $$('[data-stat-toggle]').forEach(b => b.onclick = async () => {
+      await api('/stats', { method: 'POST', body: { site: b.dataset.statToggle, on: b.dataset.on === '1' } });
+      toast('已生效，nginx 已重新加载', 'ok');
+      renderReport();
+    });
+    const siteSel = $('#rp-site');
+    if (siteSel && !state.rpSites.some(s => s.name === sel)) renderReport();
+  }).catch(() => {});
+}

@@ -2,15 +2,15 @@
   "channel": "stable",
   "published": "2026-12-29",
   "panel": {
-    "version": "1.5.0",
-    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.5.0/quicpanel-1.5.0.tar.gz",
+    "version": "1.6.0",
+    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.6.0/quicpanel-1.6.0.tar.gz",
     "sha256": "",
     "notes": [
-      "WAF 拦截页升级为类 Cloudflare 品牌页：带 Ray ID / 时间 / 来源 IP / 访问域名 / 命中维度，独立错误页（403 拦截、429 限速、511 验证）",
-      "新增「盾」= Under Attack 模式：一键临时强化，限速收紧到 5r/s，首次访问非静态资源先过一次 JS 验证（30 分钟通行 cookie），支持 1/6/24 小时定时自动关",
-      "规则分两级动作：确定的攻击直接 403，可疑行为只送验证页，减少误杀真人",
-      "新增自动封禁：后台每 2 分钟按日志统计，同一 IP 在窗口期内被拦超阈值自动拉黑并到期解封，白名单永不封",
-      "面板新增封禁名单（手动封 / 逐条解封 / 全部解封）与拦截页在线预览（三张页子直接看效果）"
+      "新增网站监控报表：PV/UV/会话/跳出率/平均停留、每小时趋势、流量来路、Top IP、设备与浏览器、热门页面、状态码，报表入口在顶栏标题左侧",
+      "新增前端统计探针：nginx 自动向站点 HTML 注入 /__qp_stat.js，浏览器端上报，爬虫不执行 JS 天然排除；探针覆盖率不足时自动回退日志口径并说明原因",
+      "新增 IP 属地：接第三方开放接口（ip-api / api.ip.sb / 自定义模板），按 IP 缓存 12 小时可调，内网 IP 直接标注不查询",
+      "新增扫码登录与 API 令牌：手机扫码确认即可登录面板，App 用 Authorization: Bearer 走 API 模式（不依赖 cookie）",
+      "修复 /api/stats 读取探针配置的 await 错误；PHP 站的 .html 页面也会注入探针"
     ]
   },
   "components": {

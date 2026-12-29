@@ -290,3 +290,55 @@ textarea { resize: vertical; min-height: 90px; font-family: var(--mono); font-si
 
 .menu-btn { display: none; }
 @media (max-width: 820px) { .menu-btn { display: inline-flex; } }
+
+/* ---------------------------------------------------------------- 报表入口 */
+.hdr-report {
+  display: inline-flex; align-items: center; gap: 6px; margin-right: 14px;
+  padding: 6px 11px 6px 9px; border-radius: 9px; cursor: pointer; font-size: 12.5px;
+  color: var(--accent); background: rgba(53, 224, 161, .1);
+  border: 1px solid rgba(53, 224, 161, .3);
+}
+.hdr-report svg { width: 15px; height: 15px; }
+.hdr-report:hover { background: rgba(53, 224, 161, .18); }
+
+/* ---------------------------------------------------------------- 扫码登录 */
+.lg-tabs { display: flex; gap: 8px; margin-top: 14px; }
+.lg-tab {
+  flex: 1; padding: 8px 0; border-radius: 9px; font-size: 13px; cursor: pointer;
+  background: rgba(255, 255, 255, .04); color: var(--muted);
+  border: 1px solid var(--line);
+}
+.lg-tab.on { color: var(--accent); border-color: rgba(53, 224, 161, .45); background: rgba(53, 224, 161, .1); }
+.lg-qr { margin-top: 16px; text-align: center; }
+.lg-qr img { width: 190px; height: 190px; border-radius: 12px; background: #fff; padding: 8px; }
+.lg-qr-tip { font-size: 12.5px; color: var(--muted); margin: 10px 0; min-height: 18px; }
+
+/* ---------------------------------------------------------------- 监控报表 */
+.rp-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.rp-kpi .k { background: var(--card); border: 1px solid var(--line); border-radius: 13px; padding: 14px 16px; }
+.rp-kpi .k .v { font-family: var(--mono); font-size: 22px; font-weight: 700; letter-spacing: .3px; }
+.rp-kpi .k .l { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.rp-kpi .k .d { font-size: 11.5px; margin-top: 6px; }
+.rp-kpi .k .d.up { color: var(--accent); }
+.rp-kpi .k .d.down { color: var(--danger); }
+.rp-chart { width: 100%; height: 190px; display: block; }
+.rp-bars { display: grid; gap: 9px; }
+.rp-bar-row { display: grid; grid-template-columns: 96px 1fr 66px; gap: 10px; align-items: center; font-size: 12.5px; }
+.rp-bar-track { height: 9px; border-radius: 6px; background: rgba(255, 255, 255, .06); overflow: hidden; }
+.rp-bar-fill { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #22b47a, #48e0a0); }
+.rp-bar-val { text-align: right; font-family: var(--mono); color: var(--muted); }
+.rp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 900px) { .rp-grid2 { grid-template-columns: 1fr; } }
+.rp-tag { font-size: 11px; padding: 1px 7px; border-radius: 6px; background: rgba(53, 224, 161, .12); color: var(--accent); }
+.rp-tag.warn { background: rgba(242, 179, 107, .14); color: #f2b36b; }
+.rp-note { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.7; }
+.rp-empty { padding: 26px; text-align: center; color: var(--muted); font-size: 13px; }
+
+/* ---- 报表：站点选择 / 来源徽标 ---- */
+.rp-sel{width:auto;max-width:340px;min-width:240px;height:36px;padding:0 12px;border-radius:10px;
+  background:var(--bg2,#0f1a17);color:var(--txt,#dcf3ea);border:1px solid var(--line,#1f3a33);
+  font-size:13px;appearance:auto}
+.rp-sel option{background:#0f1a17;color:#dcf3ea}
+.rp-kpi .k .d{font-size:11px;margin-top:4px;color:#5d6f6a}
+.rp-kpi .k .d.up{color:#35e0a1}
+.rp-kpi .k .d.down{color:#ff7b72}

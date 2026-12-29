@@ -68,6 +68,7 @@ cx uninstall                # 卸载面板（站点与数据库数据保留）
 | --- | --- |
 | 概览 | CPU/内存/磁盘/运行时长、**HTTP/3 自检**、服务状态、最近任务、快捷入口 |
 | 网站 | 新建站点（PHP / 静态 / 反代）、SSL、HTTP/3 开关、强制 HTTPS、伪静态、配置预览、访问日志、一键删除 |
+| 监控报表 | **前端探针**统计真人流量：PV/UV/会话/跳出率/停留、每小时趋势、流量来路四分类、Top IP（含属地）、设备/浏览器/热门页面/爬虫，入口在顶栏「报表」 |
 | WAF 防火墙 | nginx 原生规则引擎（不用 ModSecurity/naxsi）：Cloudflare 式拦截页 / 验证页 / 限速页、规则分拦截与验证两级、一键开盾、自动封禁、三档预设、WordPress 专属、逐条开关、自定义正则、IP/URL 白名单、拦截日志、规则自测 |
 | 数据库 | 安装 MySQL、建库建用户、改密、删除、备份/恢复、慢查询开关、SQL 控制台 |
 | PHP | 多版本共存、**每站点独立 FPM 池**、php.ini 常用键、PECL 扩展一键装（取最新 stable） |
@@ -140,7 +141,60 @@ add_header Alt-Svc 'h3=":443"; ma=86400' always;
 
 Ubuntu 22.04 自带 OpenSSL 3.0.2、24.04 自带 3.0.13，都**没有 QUIC 接口**，HTTP/3 只能跑不完整的兼容层；所以面板默认自己编 3.5.10，并把 `/www/server/openssl/current` 一起挂到 `ld.so.conf.d`。想省时间可以 `bash scripts/install_nginx_http3.sh --system-ssl`。
 
-## 5. WAF 防火墙
+## 5. 监控报表（流量、IP、属地）
+
+顶栏标题左侧就有「报表」按钮，点一下进报表页，不做宝塔那种「一堆数字看不出真假」的报表。
+
+**为什么准**：宝塔那类报表是直接数 nginx 访问日志，被刷、被扫、爬虫全算进 PV。QuicPanel 默认用**前端探针**：
+
+```
+浏览器 → /__qp_stat.js（nginx 自动注入）→ sendBeacon → /__qp_stat/hit
+        → nginx 反代 → 面板 /api/stat/hit?site=<站点> → stat_hits 表
+```
+
+- 脚本是 nginx `sub_filter` 注入到 `</head>` 前的，不用改站点代码、不用装插件、不用引第三方统计；
+- 爬虫不执行 JS，所以先判 UA 再决定发不发，**搜索引擎爬虫天然不计入**；
+- 服务端 2 秒内同（访客 ID + 路径）去重，每 IP 300 次/分限流，数据留 90 天；
+- 探针覆盖率 ≥ 40% 才用探针口径（PV/UV 按访客 ID 去重），否则自动退回日志口径，并在报表下方把原因写清楚。
+
+**报表里有什么**：PV / UV / 会话 / 平均停留 / 跳出率 / 探针覆盖率，每小时趋势（PV 面积 + UV 虚线，24h / 7d / 30d 三档），
+流量来路（直接 / 搜索引擎 / 社交 / 外链 + host 明细），IP 统计 Top 12（次数、占比、属地、运营商、设备、最近时间），
+设备、浏览器、热门页面、爬虫、状态码。
+
+**IP 属地**走第三方开放接口，按 IP 缓存 12 小时（可调 1–168）：
+
+| 接口 | 说明 |
+| --- | --- |
+| `ip-api.com`（默认） | 免费批量 100 个/请求、45 次/分，返回中文地名 |
+| `api.ip.sb` | HTTPS、一次一个，英文地名 |
+| 自定义 URL 模板 | 任何返回 JSON 的接口，`{ip}` 占位，字段名自动识别 |
+
+内网 / 局域网 IP 直接标「内网」不外发；接口挂了只是不补新 IP，报表照常出。面板里能「自测」「清空缓存」，
+也能按站点单独关探针（关掉后 nginx 立刻重载，vhost 里的注入片段一起撤掉）。
+
+> 探针开到站点上是默认行为，因为它只统计真人、且对 SEO 无影响（`defer` 异步、600 秒缓存、走本地反代）。
+
+---
+
+## 6. 扫码登录与 App（API 模式）
+
+登录页两个 tab：**口令登录** / **扫码登录**。选扫码会出一张二维码（60 秒有效），手机扫开后是确认页：
+
+- 手机页可以直接用面板账号口令确认身份；
+- 也可以勾「我是 App，发一个 API 令牌」——确认后面板签发 `qp_xxx` 令牌，App 拿它走 `Authorization: Bearer` 调 API，
+  **完全不依赖 cookie**（宝塔 App 那套还是 cookie，跨端容易掉）， Token 在「设置 → API 令牌」里能单独吊销；
+- 二维码 `secret` 一次性、60 秒过期，扫完即失效，不存在被重放的风险。
+
+```bash
+# App 侧只需要这么调
+curl -H "Authorization: Bearer qp_xxx" https://面板:端口/api/sites
+```
+
+App 混装打包（一个壳里放多个站点的 App）还没做，等你要的时候再动。
+
+---
+
+## 7. WAF 防火墙
 
 面板里的 **WAF** 是独立模块 + 独立页面，纯 nginx 能力实现：`map` 正则 + `limit_req` 限速 +
 条件日志 + `error_page` 品牌页，不编译任何第三方 C 模块，所以 nginx / PHP 随便升级都不影响它。
@@ -234,7 +288,7 @@ Ubuntu 22.04 自带 OpenSSL 3.0.2、24.04 自带 3.0.13，都**没有 QUIC 接�
 
 ---
 
-## 6. 伪静态
+## 8. 伪静态
 
 
 伪静态不是塞在 vhost 里的一段文本，而是**每个站点一个独立文件**：
@@ -254,7 +308,7 @@ Ubuntu 22.04 自带 OpenSSL 3.0.2、24.04 自带 3.0.13，都**没有 QUIC 接�
 
 ---
 
-## 7. 默认优化参数
+## 9. 默认优化参数
 
 「优化」页把四类常调参数集中到一处，提供三档预设：
 
@@ -273,7 +327,7 @@ Ubuntu 22.04 自带 OpenSSL 3.0.2、24.04 自带 3.0.13，都**没有 QUIC 接�
 
 ---
 
-## 8. 打包 App（站点转安卓 APK）
+## 10. 打包 App（站点转安卓 APK）
 
 「打包 App」页把任意站点封成原生 WebView 外壳的安卓应用，产物是**已签名、可直接安装**的 APK，不用本地装 Android Studio。
 
@@ -308,7 +362,7 @@ bash scripts/build_apk.sh "APP_NAME=陈雄博客" "APP_URL=https://blog.example.
 
 ---
 
-## 9. 版本与更新
+## 11. 版本与更新
 
 组件版本不用等面板发版：
 
@@ -344,7 +398,7 @@ bash scripts/build_apk.sh "APP_NAME=陈雄博客" "APP_URL=https://blog.example.
 
 ---
 
-## 10. 目录结构
+## 12. 目录结构
 
 ```
 /www/server/panel/            面板本体
@@ -353,6 +407,9 @@ bash scripts/build_apk.sh "APP_NAME=陈雄博客" "APP_URL=https://blog.example.
 │   ├── security.py           scrypt 口令、DB 会话、登录限速、CSRF 头校验
 │   ├── versions.py           官网版本探测（6h 缓存 + 离线兜底）
 │   ├── nginx_mgr.py          vhost 渲染 / 伪静态 / nginx -t / HTTP/3 自检
+│   ├── stats.py              统计探针：注入脚本 / 上报清洗去重 / 按访客聚合
+│   ├── report.py             监控报表：访问日志聚合 + 流量来路 + IP 属地（12h 缓存）
+│   ├── qrlogin.py             扫码登录 / API 令牌（Bearer）/ 手机确认页
 │   ├── waf.py                WAF：规则库（拦截/验证两级）/ 三层配置生成 / 品牌页 / 盾 / 自动封禁 / 日志解析 / 自测
 │   ├── php_mgr.py            多版本 + 每站点 FPM 池 + PECL 扩展
 │   ├── mysql_mgr.py          官方二进制安装 / 库用户 / 备份
@@ -387,7 +444,7 @@ bash scripts/build_apk.sh "APP_NAME=陈雄博客" "APP_URL=https://blog.example.
 
 ---
 
-## 11. 下载加速（国内）
+## 13. 下载加速（国内）
 
 安装脚本对每个候选镜像做 256KB Range 探测，按 `time_total` 择优，再下载整包：
 
@@ -404,7 +461,7 @@ bash scripts/build_apk.sh "APP_NAME=陈雄博客" "APP_URL=https://blog.example.
 
 ---
 
-## 12. 安全说明
+## 14. 安全说明
 
 - 口令用 **scrypt** 加盐存储；首次启动生成随机口令，不写默认密码。
 - 会话存 DB（cookie `qp_session`，`HttpOnly` + `SameSite=Strict`），可一键踢下线。
@@ -417,7 +474,7 @@ bash scripts/build_apk.sh "APP_NAME=陈雄博客" "APP_URL=https://blog.example.
 
 ---
 
-## 13. 演示模式
+## 15. 演示模式
 
 没有干净机器也能先看界面：
 
@@ -429,7 +486,7 @@ QP_DEMO=1 QP_PORT=8899 python3 -m uvicorn app.main:app --host 127.0.0.1 --port 8
 
 ---
 
-## 14. 已知边界
+## 16. 已知边界
 
 - 只支持 Debian 系（apt）。RHEL 系需要另写包管理和 service 适配。
 - Nginx 默认源码编译（为了拿到 `http_v3_module`），首次约 2~4 分钟；急用可 `--repo` 走 nginx.org 官方二进制仓库。
