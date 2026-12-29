@@ -24,10 +24,15 @@ async function api(path, { method = 'GET', body, form } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 25000);   /* 防止单个请求把界面卡死 */
   opts.signal = ctl.signal;
+  (state.inflight || (state.inflight = [])).push(ctl);
   let res;
   try { res = await fetch('/api' + path, opts); }
   catch (e) { throw new Error(e.name === 'AbortError' ? '请求超时，请重试' : '网络错误：' + e.message); }
-  finally { clearTimeout(timer); }
+  finally {
+    clearTimeout(timer);
+    const i = (state.inflight || []).indexOf(ctl);
+    if (i >= 0) state.inflight.splice(i, 1);
+  }
   if (res.status === 401) {
     showLogin();
     throw new Error('未登录');
@@ -334,8 +339,16 @@ const TITLES = {
   report: ['监控报表', '流量来路 · IP 统计 · 属地'],
 };
 
+function abortInflight() {
+  // 切页就把上一页还没回来的请求掐掉：晚到的响应既不该覆盖当前页，
+  // 也没必要继续占着浏览器的那几个连接
+  (state.inflight || []).forEach(c => { try { c.abort(); } catch (e) {} });
+  state.inflight = [];
+}
+
 async function route() {
   const token = (state.rt = (state.rt || 0) + 1);
+  abortInflight();
   const id = (location.hash || '#dashboard').slice(1).split('?')[0];
   state.view = TITLES[id] ? id : 'dashboard';
   const [title, sub] = TITLES[state.view];
@@ -1580,16 +1593,20 @@ VIEWS.settings = async () => {
         <div class="card-actions"><span id="h3-cur"></span></div>
       </div>
       <div class="stat-foot" style="margin-bottom:10px">
-        开启后面板自身也走 QUIC：Nginx 在独立端口终结 TLS 并反代回面板，浏览器拿到 Alt-Svc 后自动升级到 h3，
-        不支持 UDP 的网络自动回退 h2 / HTTP1.1。443 留给站点，这里用单独端口。
+        面板开了 HTTPS 之后，H3 是<b>可选项</b>：勾了就开，不勾就只用 HTTPS（h2/HTTP1.1）；Nginx 在独立端口终结 TLS 并反代回面板，
+        浏览器拿到 Alt-Svc 后自动升级到 h3，不支持 UDP 的网络自动回退。443 留给站点，这里用单独端口。
       </div>
       <div class="grid g3" style="gap:12px;align-items:end">
-        <label class="switch"><input type="checkbox" id="ph3-on" ${h3.on ? 'checked' : ''}><i></i><span>面板走 HTTP/3</span></label>
-        <div class="field"><label>H3 端口</label><input type="number" id="ph3-port" min="1" max="65535" value="${h3.port || 8443}"></div>
+        <label class="switch ${h3.available ? '' : 'is-off'}">
+          <input type="checkbox" id="ph3-on" ${h3.on ? 'checked' : ''} ${h3.available ? '' : 'disabled'}><i></i>
+          <span>面板走 HTTP/3${h3.available ? '' : '（需先开 HTTPS）'}</span></label>
+        <div class="field"><label>H3 端口</label><input type="number" id="ph3-port" min="1" max="65535"
+          value="${h3.port || 8443}" ${h3.available ? '' : 'disabled'}></div>
         <div class="field"><label>访问地址</label><input type="text" id="ph3-url" readonly value="${esc(h3.on ? h3.url : '开启后生成')}"></div>
       </div>
       <div class="card-actions" style="margin-top:10px">
-        <button class="btn sm primary" id="btn-save-h3">保存并生效</button>
+        <button class="btn sm primary" id="btn-save-h3" ${h3.available ? '' : 'disabled'}>保存并生效</button>
+        <button class="btn sm ghost" id="btn-goto-https" ${h3.available ? 'hidden' : ''}>去开面板 HTTPS</button>
         <span class="stat-foot" id="ph3-note">${esc(h3.note || '')}</span>
       </div>
     </div>
@@ -1616,6 +1633,7 @@ VIEWS.settings = async () => {
         https: $('#s-https').checked,
       } });
       if (!r.changed || !r.changed.length) { toast('没有变化'); return; }
+      setTimeout(() => route(), 300);   // 让下面的「面板 HTTP/3」跟着 HTTPS 状态变
       toast(r.changed.join('、') + '，' + (r.note || '重启后生效'), 'ok', 6000);
       if (r.restart_required) {
         setTimeout(() => { if (confirm('现在重启面板让新配置生效？重启约 3 秒。')) restartPanel(); }, 400);
@@ -1644,6 +1662,11 @@ VIEWS.settings = async () => {
   $('#h3-cur').innerHTML = cp
     ? `当前连接：<b>${cp === 'h3' ? 'HTTP/3' : cp.toUpperCase()}</b>`
     : '<span class="muted">当前连接协议未知</span>';
+  if ($('#btn-goto-https')) $('#btn-goto-https').onclick = () => {
+    const box = $('#s-https');
+    if (box) { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); box.parentElement.classList.add('pulse'); }
+    toast('先打开下面的「面板 HTTPS」并保存，然后再回来勾 H3', 'ok', 6000);
+  };
   $('#btn-save-h3').onclick = async () => {
     const on = $('#ph3-on').checked, port = +$('#ph3-port').value || 8443;
     try {

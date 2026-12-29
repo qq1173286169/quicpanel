@@ -2,15 +2,14 @@
   "channel": "stable",
   "published": "2026-12-29",
   "panel": {
-    "version": "1.7.0",
-    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.7.0/quicpanel-1.7.0.tar.gz",
-    "sha256": "e70badd92ec9dd41940b962dfcd9a71b7466ef8d5351208fecd8a45fe335fead",
+    "version": "1.7.1",
+    "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.7.1/quicpanel-1.7.1.tar.gz",
+    "sha256": "cde9652acf91e908e4a5f8f00613182a29c1089751260f412d4723c73c9f818c",
     "notes": [
-      "站点默认高度适配 HTTP/3：Alt-Svc 带 persist=1（浏览器重启后仍走 h3）、0-RTT（ssl_early_data）、quic_retry、quic_gso、http3_max_concurrent_streams 256、回源带 Early-Data",
-      "面板自身可走 HTTP/3：设置页一键开启，Nginx 在 8443 终结 TLS/QUIC 并反代回面板（443 留给站点），带 Alt-Svc persist 与 HSTS",
-      "顶栏新增「当前连接协议」徽标（H3 / H2 / H1），来自浏览器 nextHopProtocol，能一眼看出这次访问到底有没有走 QUIC",
-      "报表新增「连接协议」卡片：直接统计 nginx 日志里 $server_protocol 的 HTTP/3 / HTTP/2 / HTTP/1.1 占比，并把 h3 占比放进 KPI",
-      "日志协议名归一（HTTP/2.0 → HTTP/2），缺 proto 字段时明确提示去应用默认日志格式"
+      "面板 H3 变成 HTTPS 之上的可选项：没开面板 HTTPS 时 H3 开关灰掉并提示原因，开启后想开才开、可随时关",
+      "面板入口回源按面板是否 HTTPS 自动选 http/https（自签证书回源不校验链）",
+      "关掉面板 HTTPS 会自动撤掉 H3 入口并重载，不留半开的配置",
+      "修前端切页竞态：路由时中止上一页未完成的请求，晚到的响应不再覆盖当前页（此前会出现点设置却看到概览）"
     ]
   },
   "components": {

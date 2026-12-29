@@ -328,7 +328,20 @@ def main():
     r2 = httpx.get(f"{BASE}/api/sites", verify=False, headers={"Authorization": f"Bearer {tok}"})
     check("吊销后令牌立刻失效", r2.status_code == 401, str(r2.status_code))
 
-    section("面板自身 HTTP/3 入口")
+    section("面板自身 HTTP/3 入口（HTTPS 之上可选）")
+    # 1) 面板 HTTPS 关着时不允许开 H3
+    cur = c.get("/api/settings").json()["panel"]
+    c.post("/api/settings/panel", json={"https": False})
+    rep = c.get("/api/panel/h3").json()
+    check("面板未开 HTTPS 时 H3 不可用（available=false）", rep.get("available") is False, str(rep)[:120])
+    r = c.post("/api/panel/h3", json={"on": True, "port": 8443})
+    check("面板未开 HTTPS 时开 H3 被拒（400 并说明原因）",
+          r.status_code == 400 and "HTTPS" in r.text, r.text[:140])
+
+    # 2) 开 HTTPS 后 H3 可选
+    c.post("/api/settings/panel", json={"https": True})
+    rep = c.get("/api/panel/h3").json()
+    check("面板开 HTTPS 后 H3 变为可选（available=true）", rep.get("available") is True, str(rep)[:120])
     r = c.get("/api/panel/h3")
     check("面板 H3 状态可查（默认关）", r.status_code == 200 and r.json().get("on") in (True, False), r.text[:120])
     r = c.post("/api/panel/h3", json={"on": True, "port": 8443})
@@ -337,12 +350,23 @@ def main():
     check("开启后生成面板 H3 入口配置", r.status_code == 200 and r.json().get("on") and pconf.exists(), r.text[:160])
     check("面板入口：8443 上 QUIC + Alt-Svc 带 persist",
           "listen 8443 quic" in ptxt and 'persist=1' in ptxt and 'h3=":8443"' in ptxt)
-    check("面板入口：反代回本机面板端口", "proxy_pass http://127.0.0.1:" in ptxt and "X-Forwarded-Proto https" in ptxt)
+    check("面板入口：反代回本机面板端口（HTTPS 面板走 https 回源）",
+          "proxy_pass https://127.0.0.1:" in ptxt and "X-Forwarded-Proto https" in ptxt
+          and "proxy_ssl_verify off" in ptxt)
     check("面板入口：0-RTT 与 HSTS", "ssl_early_data on" in ptxt and "Strict-Transport-Security" in ptxt)
     r = c.post("/api/panel/h3", json={"on": True, "port": 443})
     check("面板入口拒绝占用 443（留给站点）", r.status_code == 400, r.text[:120])
     r = c.post("/api/panel/h3", json={"on": False, "port": 8443})
     check("关闭后面板 H3 配置被移除", r.status_code == 200 and not pconf.exists(), r.text[:120])
+
+    # 3) H3 开着时关掉面板 HTTPS：H3 入口要一起撤
+    c.post("/api/panel/h3", json={"on": True, "port": 8443})
+    r = c.post("/api/settings/panel", json={"https": False})
+    check("关掉面板 HTTPS 会连带撤掉 H3 入口",
+          pconf.exists() is False and any("H3" in x for x in (r.json().get("changed") or [])),
+          str(r.json().get("changed"))[:120])
+    c.post("/api/settings/panel", json={"https": True})
+    check("面板 HTTPS 恢复", c.get("/api/settings").json()["panel"]["https"] is True)
 
     section("设置：口令（改 → 旧失效 → 新可用 → 还原）")
     _password_flow(c, pw, init_ver)

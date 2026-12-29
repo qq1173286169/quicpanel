@@ -188,6 +188,12 @@ def main():
         page.wait_for_timeout(1500)
         ph3 = page.query_selector("#ph3-on")
         if ph3:
+            avail = page.evaluate("() => fetch('/api/panel/h3', {credentials:'same-origin'}).then(r => r.json()).then(d => !!d.available)")
+            dis = page.evaluate("document.querySelector('#ph3-on').disabled")
+            ok("H3 开关可用性与面板 HTTPS 状态一致", bool(avail) == (not dis), f"available={avail} disabled={dis}")
+            ok("去开 HTTPS 引导按钮按需显示", page.evaluate("document.querySelector('#btn-goto-https').hidden") == bool(avail),
+               f"hidden={page.evaluate('document.querySelector(\'#btn-goto-https\').hidden')}")
+        if ph3:
             page.evaluate("document.querySelector('#ph3-on').checked = true")
             page.click("#btn-save-h3")
             page.wait_for_timeout(2200)

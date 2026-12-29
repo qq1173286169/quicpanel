@@ -441,7 +441,8 @@ PANEL_H3_CONF = CONF_D / "00-quicpanel-panel.conf"
 PANEL_H3_DEFAULT_PORT = 8443
 
 
-def panel_h3_conf(panel_port: int, port: int = PANEL_H3_DEFAULT_PORT) -> str:
+def panel_h3_conf(panel_port: int, port: int = PANEL_H3_DEFAULT_PORT,
+                  panel_tls: bool = False) -> str:
     """面板自己也走 HTTP/3：Nginx 在独立端口收 TLS/H3，再反代回本机面板端口。
 
     独立端口的理由：443 已经被站点占用，且 `reuseport` 同一端口只能出现一次，
@@ -475,12 +476,13 @@ server {{
     add_header X-Frame-Options SAMEORIGIN always;
 
     location / {{
-        proxy_pass http://127.0.0.1:{panel_port};
+        proxy_pass {"https" if panel_tls else "http"}://127.0.0.1:{panel_port};
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+        proxy_ssl_verify off;          # 面板自签证书，回源不校验证书链
         proxy_set_header Early-Data $ssl_early_data;
         proxy_buffering off;
         proxy_read_timeout 3600s;
@@ -490,7 +492,8 @@ server {{
 """
 
 
-def panel_h3_apply(on: bool, panel_port: int, port: int = PANEL_H3_DEFAULT_PORT) -> dict:
+def panel_h3_apply(on: bool, panel_port: int, port: int = PANEL_H3_DEFAULT_PORT,
+                   panel_tls: bool = False) -> dict:
     """开/关面板 H3 入口，改完做 nginx -t + reload。"""
     if on:
         if not (1 <= int(port) <= 65535):
@@ -502,8 +505,8 @@ def panel_h3_apply(on: bool, panel_port: int, port: int = PANEL_H3_DEFAULT_PORT)
             cert_mgr.write_selfsigned_default()
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "output": f"证书准备失败：{exc}"}
-        write_file(PANEL_H3_CONF, panel_h3_conf(panel_port, int(port)))
-        txt = panel_h3_conf(panel_port, int(port))
+        write_file(PANEL_H3_CONF, panel_h3_conf(panel_port, int(port), panel_tls))
+        txt = panel_h3_conf(panel_port, int(port), panel_tls)
     else:
         txt = ""
         if PANEL_H3_CONF.exists():

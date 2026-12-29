@@ -1053,8 +1053,10 @@ async def app_delete(file: str, user: str = auth):
 async def panel_h3_get(user: str = auth):
     cfg = panelcfg.load()
     st = nginx_mgr.panel_h3_state(cfg["port"])
+    st["panel_https"] = bool(cfg.get("https"))
+    st["available"] = bool(cfg.get("https"))
     st["url"] = f"https://<服务器IP>:{st['port']}/" if st["on"] else ""
-    st["note"] = ("面板 H3 用独立端口，443 留给站点；首次访问回退 h2/h1，拿到 Alt-Svc 后浏览器自动切到 h3"
+    st["note"] = ("" if st["available"] else "面板还没开 HTTPS：先在上面的「登录地址与加密」里开启面板 HTTPS，之后才能选是否走 H3") or ("面板 H3 用独立端口，443 留给站点；首次访问回退 h2/h1，拿到 Alt-Svc 后浏览器自动切到 h3"
                   if st["on"] else "开启后可用 https://<服务器IP>:8443 访问面板，浏览器会自动优先走 HTTP/3")
     return st
 
@@ -1064,7 +1066,9 @@ async def panel_h3_set(payload: dict = Body(...), user: str = auth):
     on = bool(payload.get("on"))
     port = int(payload.get("port") or nginx_mgr.PANEL_H3_DEFAULT_PORT)
     cfg = panelcfg.load()
-    res = nginx_mgr.panel_h3_apply(on, cfg["port"], port)
+    if on and not cfg.get("https"):
+        raise HTTPException(400, "面板还没开启 HTTPS：H3 只在 HTTPS 之上提供，请先开启面板 HTTPS")
+    res = nginx_mgr.panel_h3_apply(on, cfg["port"], port, bool(cfg.get("https")))
     if not res.get("ok"):
         raise HTTPException(400, res.get("output") or "应用失败")
     await store.set_setting("panel_h3_port", str(port) if on else "")
@@ -1137,6 +1141,11 @@ async def settings_panel(payload: dict = Body(...), user: str = auth):
         elif not want and cfg.get("https"):
             cfg["https"] = False
             changed.append("HTTPS 关闭")
+            # H3 建立在 HTTPS 之上：面板 HTTPS 关掉，H3 入口一起撤，避免留个半开的坑
+            if nginx_mgr.PANEL_H3_CONF.exists():
+                nginx_mgr.PANEL_H3_CONF.unlink()
+                sh(["nginx", "-s", "reload"], timeout=15)
+                changed.append("面板 H3 已随之关闭")
 
     if not changed:
         return {"ok": True, "changed": [], "restart_required": False, "panel": panelcfg.load()}
