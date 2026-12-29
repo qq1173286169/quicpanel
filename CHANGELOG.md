@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.9.1 — 2026-12-29
+
+- **Redis 改密码升级为面板弹窗**：不再用浏览器原生 prompt，弹窗自带 24 位随机密码、「随机生成」按钮、位数校验（≥ 8 位）。
+- 保存即写入 `redis.conf` 的 `requirepass` 并重启 Redis，弹窗明确写清「连接会断约 1–3 秒、客户端需支持重连、应用连接配置要同步改」。
+- 改完弹出新口令，可一键复制。
+- 新增 `GET /api/redis/password/suggest`。
+
 ## 1.9.0 — 2026-12-29
 
 - **配置文件中心**：新增 Nginx（nginx.conf / 全局调优片段 / WAF 全局）、MySQL（quicpanel.cnf）、Redis（redis.conf）、PHP（每个版本独立 php.ini）的在线编辑入口，分别挂在「优化」「数据库」「Redis」「PHP」页底部。

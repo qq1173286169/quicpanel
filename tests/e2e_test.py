@@ -460,6 +460,27 @@ def main():
     r = c.post("/api/config", json={"comp": "redis", "file": "redis.conf", "content": "  \n"})
     check("空内容写入被拒（防把组件改坏）", r.status_code == 400 and "不能写成空" in r.text, r.text[:120])
 
+    section("Redis：面板内改密码 → 落配置 → 重启生效")
+    old_pwd = re.search(r"^requirepass\s+(\S+)", read(DEMO / "server/redis/conf/redis.conf"), re.M)
+    old_pwd = old_pwd.group(1) if old_pwd else ""
+    r = c.get("/api/redis/password/suggest")
+    check("能生成随机密码（24 位）", r.status_code == 200 and len(r.json().get("password", "")) == 24,
+          str(len(r.json().get("password", ""))))
+    new_pwd = "Qp_E2E_" + r.json()["password"][:10]
+    r = c.post("/api/redis/password", json={"password": new_pwd})
+    check("改密码成功并返回新口令", r.status_code == 200 and r.json().get("password") == new_pwd, r.text[:160])
+    check("新密码真的写进 redis.conf 的 requirepass",
+          f"requirepass {new_pwd}" in read(DEMO / "server/redis/conf/redis.conf"),
+          read(DEMO / "server/redis/conf/redis.conf")[-60:])
+    check("改完触发重启（返回里带重启结果）", "output" in r.json(), r.text[:120])
+    r = c.post("/api/redis/password", json={"password": "123"})
+    check("短密码被拒（<8 位）", r.status_code == 400 and "8" in r.text, r.text[:120])
+    # 还原成原来的密码，别把演示环境改脏
+    if old_pwd:
+        c.post("/api/redis/password", json={"password": old_pwd})
+    check("已还原原密码",
+          (not old_pwd) or f"requirepass {old_pwd}" in read(DEMO / "server/redis/conf/redis.conf"))
+
     section("清理测试数据")
     for d in c.get("/api/mysql").json()["databases"]:
         if d["name"].startswith("qp_t") or d["name"] == "qp_test_db":

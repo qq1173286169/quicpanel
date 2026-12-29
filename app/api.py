@@ -1008,6 +1008,11 @@ async def redis_config_save(payload: dict = Body(...), user: str = auth):
     return res
 
 
+@router.get("/redis/password/suggest")
+async def redis_password_suggest(user: str = auth):
+    return {"password": redis_mgr.rand_password(), "length": 24}
+
+
 @router.post("/redis/password")
 async def redis_password(payload: dict = Body(...), user: str = auth):
     pwd = (payload.get("password") or "").strip()

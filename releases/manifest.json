@@ -2,14 +2,13 @@
   "channel": "stable",
   "published": "2026-12-29",
   "panel": {
-    "version": "1.9.0",
+    "version": "1.9.1",
     "url": "https://github.com/qq1173286169/quicpanel/releases/download/v1.7.1/quicpanel-1.7.1.tar.gz",
-    "sha256": "88a17456e4920ac5ad533f5242de42567ed2759997db9a98c0299161d9889bdf",
+    "sha256": "40f6d1f2a24a0956e67e0db7a1601e970afb79af14710d77ff16befb1f38f919",
     "notes": [
-      "配置文件中心：Nginx / MySQL / Redis / PHP 主配置都能在面板里直接编辑（Nginx 三个文件、PHP 按版本各自的 php.ini）",
-      "参数说明随行展示：每条指令标出「作用 / 默认值 / 影响范围 / 建议」，点说明会跳到对应行",
-      "保存前自动备份（保留最近 5 份 .qpbak），保存后跑组件自己的语法校验，不过就自动回滚且不重载",
-      "写空内容与白名单外路径一律拒绝，避免把组件改坏或越权读文件"
+      "Redis 改密码改成面板化的弹窗：自带 24 位随机密码、可一键再生成，保存后写入 requirepass 并重启，弹窗里明确提示会断连 1–3 秒",
+      "改完展示新口令并可一键复制，方便同步到应用连接配置",
+      "新增 GET /api/redis/password/suggest 用于生成随机密码"
     ]
   },
   "components": {

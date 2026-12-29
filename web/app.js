@@ -1461,14 +1461,49 @@ define('WP_REDIS_PORT', ${esc(d.port)});</pre>
     toast(r.ok ? 'Redis 已重启' : '重启失败：' + (r.output || ''), r.ok ? 'ok' : 'err', 5000);
     route();
   };
-  $('#r-pass').onclick = () => {
-    const pwd = prompt('新的访问密码（≥ 8 位，留空自动生成 24 位）');
-    if (pwd === null) return;
-    api('/redis/password', { method: 'POST', body: { password: pwd } }).then(r => {
-      openModal({ title: '密码已更新', hideFoot: true,
-        body: `<div>Redis 已用新密码重启。</div><pre class="code" style="margin-top:10px">requirepass ${esc(r.password)}</pre>
-               <div class="stat-foot">记得同步更新应用里的连接配置。</div>` });
-    }).catch(e => toast(e.message, 'err', 6000));
+  $('#r-pass').onclick = async () => {
+    let suggest = '';
+    try { suggest = (await api('/redis/password/suggest')).password; } catch (e) { suggest = ''; }
+    openModal({
+      title: '修改 Redis 访问密码',
+      body: `<div class="field"><label>新密码（≥ 8 位）</label>
+          <div style="display:flex;gap:8px">
+            <input type="text" id="rp-pwd" value="${esc(suggest)}" style="flex:1">
+            <button class="btn sm" type="button" id="rp-gen">随机生成</button>
+          </div></div>
+        <div class="stat-foot" style="margin-top:8px;line-height:1.7">
+          保存后会写进 <span class="mono">redis.conf</span> 的 <span class="mono">requirepass</span> 并<b>重启 Redis</b>（连接会断约 1–3 秒，客户端需支持重连），
+          启动后密码即时生效；应用里的连接配置记得同步改。
+        </div>`,
+      okText: '保存并重启',
+      onShow: sheet => {
+        $('#rp-gen', sheet).onclick = async () => {
+          try { $('#rp-pwd', sheet).value = (await api('/redis/password/suggest')).password; }
+          catch (e) { toast(e.message, 'err'); }
+        };
+      },
+      onOk: async sheet => {
+        const pwd = $('#rp-pwd', sheet).value.trim();
+        if (pwd.length < 8) { toast('密码至少 8 位', 'err'); return false; }
+        try {
+          const r = await api('/redis/password', { method: 'POST', body: { password: pwd } });
+          openModal({ title: '密码已更新，Redis 已重启', hideFoot: true,
+            body: `<div>新密码已写入 redis.conf 并重启生效：</div>
+                   <pre class="code" style="margin-top:10px">requirepass ${esc(r.password)}</pre>
+                   <div class="card-actions" style="margin-top:10px">
+                     <button class="btn sm" id="rp-copy">复制密码</button></div>
+                   <div class="stat-foot">记得同步更新应用里的连接配置；忘了可用「配置文件」里 requirepass 或这里再改一次。</div>` });
+          setTimeout(() => {
+            const btn = $('#rp-copy');
+            if (btn) btn.onclick = () => {
+              navigator.clipboard?.writeText(r.password);
+              toast('已复制');
+            };
+          }, 30);
+          route();
+        } catch (e) { toast(e.message, 'err', 6000); }
+      },
+    });
   };
   if ($('#r-upgrade')) $('#r-upgrade').onclick = async () => {
     const r = await api('/redis/install', { method: 'POST', body: { version: latest.version } });

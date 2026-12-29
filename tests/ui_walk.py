@@ -137,6 +137,20 @@ def main():
         sel = page.evaluate("(() => { const t=document.querySelector('#cfg-text'); return t.value.slice(t.selectionStart, t.selectionEnd); })()")
         ok("点参数说明会定位到对应配置行", sel.strip() != "", sel[:60])
 
+        # Redis 改密码：正规弹窗（有随机生成、有重启提示），不是浏览器 prompt
+        page.evaluate("location.hash = 'redis'")
+        page.wait_for_timeout(1800)
+        page.click("#r-pass")
+        page.wait_for_selector("#rp-pwd", timeout=8000)
+        sug = page.input_value("#rp-pwd")
+        body = page.inner_text(".sheet")
+        ok("Redis 改密码弹窗自带随机密码", len(sug) >= 8, f"len={len(sug)}")
+        ok("弹窗写明会重启并断连几秒", "重启" in body and "断" in body, body[:60].replace("\n", " "))
+        page.click("#rp-gen")
+        page.wait_for_timeout(500)
+        ok("点「随机生成」会换一个密码", page.input_value("#rp-pwd") != sug or len(sug) == 24)
+        close_modal(page)
+
         # 报表：时间档切换真的重新拉数据
         page.evaluate("location.hash = 'report'")
         page.wait_for_timeout(1800)
